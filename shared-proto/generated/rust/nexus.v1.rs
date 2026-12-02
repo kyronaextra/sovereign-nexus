@@ -89,6 +89,9 @@ pub struct SettlementProposal {
     /// optional; if present it must match JANUS's own RPC reads
     #[prost(message, optional, tag = "12")]
     pub reported: ::core::option::Option<ReportedChainState>,
+    /// whole deal price across all parts; == amount_units when total_parts = 1.
+    #[prost(uint64, tag = "13")]
+    pub total_amount_units: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SymmetryCheck {
@@ -326,6 +329,8 @@ pub enum RejectionReason {
     PartInvalid = 36,
     ProofInvalid = 37,
     PayerInvalid = 38,
+    /// part 1 not the configured bps, or part 2 without a part 1
+    PartSplitInvalid = 39,
     /// Independent on-chain check (JANUS's own RPC; fail closed)
     OnchainRpcUnavailable = 50,
     OnchainChainIdMismatch = 51,
@@ -340,6 +345,10 @@ pub enum RejectionReason {
     ReportedChainMismatch = 58,
     /// IMPER-reported payer nonce != on-chain nonce
     ReportedNonceMismatch = 59,
+    /// Settlement-time re-check (state drifted between verify and sign)
+    SettlementStateChanged = 60,
+    /// JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
+    LedgerUnavailable = 61,
 }
 impl RejectionReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -376,6 +385,7 @@ impl RejectionReason {
             Self::PartInvalid => "PART_INVALID",
             Self::ProofInvalid => "PROOF_INVALID",
             Self::PayerInvalid => "PAYER_INVALID",
+            Self::PartSplitInvalid => "PART_SPLIT_INVALID",
             Self::OnchainRpcUnavailable => "ONCHAIN_RPC_UNAVAILABLE",
             Self::OnchainChainIdMismatch => "ONCHAIN_CHAIN_ID_MISMATCH",
             Self::OnchainTokenNoCode => "ONCHAIN_TOKEN_NO_CODE",
@@ -386,6 +396,8 @@ impl RejectionReason {
             Self::GhostBalance => "GHOST_BALANCE",
             Self::ReportedChainMismatch => "REPORTED_CHAIN_MISMATCH",
             Self::ReportedNonceMismatch => "REPORTED_NONCE_MISMATCH",
+            Self::SettlementStateChanged => "SETTLEMENT_STATE_CHANGED",
+            Self::LedgerUnavailable => "LEDGER_UNAVAILABLE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -419,6 +431,7 @@ impl RejectionReason {
             "PART_INVALID" => Some(Self::PartInvalid),
             "PROOF_INVALID" => Some(Self::ProofInvalid),
             "PAYER_INVALID" => Some(Self::PayerInvalid),
+            "PART_SPLIT_INVALID" => Some(Self::PartSplitInvalid),
             "ONCHAIN_RPC_UNAVAILABLE" => Some(Self::OnchainRpcUnavailable),
             "ONCHAIN_CHAIN_ID_MISMATCH" => Some(Self::OnchainChainIdMismatch),
             "ONCHAIN_TOKEN_NO_CODE" => Some(Self::OnchainTokenNoCode),
@@ -429,6 +442,8 @@ impl RejectionReason {
             "GHOST_BALANCE" => Some(Self::GhostBalance),
             "REPORTED_CHAIN_MISMATCH" => Some(Self::ReportedChainMismatch),
             "REPORTED_NONCE_MISMATCH" => Some(Self::ReportedNonceMismatch),
+            "SETTLEMENT_STATE_CHANGED" => Some(Self::SettlementStateChanged),
+            "LEDGER_UNAVAILABLE" => Some(Self::LedgerUnavailable),
             _ => None,
         }
     }
@@ -445,6 +460,8 @@ pub enum SettlementStatus {
     Confirmed = 3,
     /// refused by JANUS; nothing sent
     Rejected = 4,
+    /// some parts confirmed on chain, others not sent (tx hash on the payment)
+    Partial = 5,
 }
 impl SettlementStatus {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -458,6 +475,7 @@ impl SettlementStatus {
             Self::Submitted => "SETTLEMENT_STATUS_SUBMITTED",
             Self::Confirmed => "SETTLEMENT_STATUS_CONFIRMED",
             Self::Rejected => "SETTLEMENT_STATUS_REJECTED",
+            Self::Partial => "SETTLEMENT_STATUS_PARTIAL",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -468,6 +486,7 @@ impl SettlementStatus {
             "SETTLEMENT_STATUS_SUBMITTED" => Some(Self::Submitted),
             "SETTLEMENT_STATUS_CONFIRMED" => Some(Self::Confirmed),
             "SETTLEMENT_STATUS_REJECTED" => Some(Self::Rejected),
+            "SETTLEMENT_STATUS_PARTIAL" => Some(Self::Partial),
             _ => None,
         }
     }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use janus_vault::chain::{ChainError, ChainReader, MockChain};
 use janus_vault::pb::{Receipt, RejectionReason as R, SettlementProposal, SettlementStatus as S};
+use janus_vault::ledger::Ledger;
 use janus_vault::settlement::{DisabledSettler, SettleOutcome};
 
 async fn run_with(chain: MockChain, p: SettlementProposal, c: janus_vault::config::JanusConfig) -> (Receipt, Arc<MockSettler>, Arc<MockChain>) {
@@ -34,6 +35,13 @@ fn assert_rejected(r: &Receipt, s: &MockSettler, want: R) {
     assert_eq!(s.calls.load(Ordering::SeqCst), 0, "settler must not be reached");
     assert!(r.tx_hash.is_empty());
     assert_eq!(r.amount_units, 0);
+}
+
+/// REJECTED, and the named symmetry check is among the failures (others may fail too).
+fn assert_failed_check(r: &Receipt, name: &str) {
+    assert_eq!(r.status, S::Rejected as i32, "{}", r.message);
+    let sym = r.symmetry.clone().unwrap();
+    assert!(sym.checks.iter().any(|c| c.name == name && !c.passed), "{name} should fail: {}", r.message);
 }
 
 // ---------------- happy path ----------------
@@ -178,10 +186,10 @@ async fn part_one_must_be_the_configured_bps() {
     let v = vault_with(chain, s.clone(), cfg()); // first_part_bps = 1000
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
     // total 80000, first part must be 8000; 4000 is wrong.
-    let mut p = proposal(4000, 1);
-    p.part = 1;
-    p.total_parts = 2;
-    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    let r = v.verify_and_settle_bytes(&enc(&two_part(4_000, 1, 80_000, 1))).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+    // Skipping the small first part: the whole amount as "part 1 of 2".
+    let r = v.verify_and_settle_bytes(&enc(&two_part(80_000, 1, 80_000, 2))).await;
     assert_rejected(&r, &s, R::PartSplitInvalid);
 }
 
@@ -192,11 +200,180 @@ async fn part_two_requires_a_recorded_part_one() {
     let v = vault_with(chain, s.clone(), cfg());
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
     // part 2 with no prior part 1 in the ledger.
-    let mut p = proposal(72000, 2);
-    p.part = 2;
-    p.total_parts = 2;
-    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    let r = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 1))).await;
     assert_rejected(&r, &s, R::PartSplitInvalid);
+    // ...and the "full amount as part 2" variant.
+    let r = v.verify_and_settle_bytes(&enc(&two_part(80_000, 2, 80_000, 2))).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+}
+
+#[tokio::test]
+async fn two_part_happy_path_then_no_third_payment() {
+    let s = settler(confirmed());
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r1 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!(r1.status, S::Confirmed as i32, "{}", r1.message);
+    let r2 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 2))).await;
+    assert_eq!(r2.status, S::Confirmed as i32, "{}", r2.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
+    // A replayed part 2 (fresh nonce) or a second part 1 is refused.
+    let r3 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 3))).await;
+    assert_failed_check(&r3, "part_split_valid");
+    let r4 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 4))).await;
+    assert_failed_check(&r4, "part_split_valid");
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2, "settler reached only for the two real parts");
+}
+
+#[tokio::test]
+async fn part_two_refused_while_part_one_only_submitted() {
+    let s = settler(SettleOutcome::Submitted { tx_hash: "0xpending".into() });
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r1 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!(r1.status, S::Submitted as i32);
+    let r2 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 2))).await;
+    assert_eq!(reason(&r2), R::PartSplitInvalid, "part 1 is not CONFIRMED yet");
+    assert_eq!(s.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn part_one_not_sent_is_released_and_can_be_retried() {
+    let s = settler(SettleOutcome::not_sent("off"));
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r1 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!(r1.status, S::NotSent as i32);
+    // Not sent -> part 2 still refused (no confirmed part 1), and part 1 may be retried.
+    let r2 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 2))).await;
+    assert_eq!(reason(&r2), R::PartSplitInvalid);
+    let r3 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 3))).await;
+    assert_eq!(r3.status, S::NotSent as i32, "{}", r3.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn require_two_part_refuses_single_part_bypass() {
+    let mut c = cfg();
+    c.require_two_part = true;
+    let (r, s, _) = run_with(honest_chain(), proposal(80_000, 1), c).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+}
+
+#[tokio::test]
+async fn single_part_total_must_equal_amount() {
+    let mut p = proposal(80_000, 1);
+    p.total_amount_units = 0;
+    let (r, s, _) = run(honest_chain(), p).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+    let mut p = proposal(80_000, 1);
+    p.total_amount_units = 100_001; // declared total over the decree ceiling
+    let (r, s, _) = run(honest_chain(), p).await;
+    assert_rejected(&r, &s, R::AmountOverMaxPrice);
+}
+
+// ---------------- durable ledger across restarts (fix E) ----------------
+
+#[tokio::test]
+async fn ledger_survives_restart_no_nonce_replay_and_limits_persist() {
+    let path = temp_db("restart");
+    let mut c = cfg(); // max_daily_units = 300000, max_per_tx_units = 200000
+    c.db_path = path.clone();
+    let mut big = decree();
+    big.max_price_units = 1_000_000;
+    {
+        let s = settler(confirmed());
+        let v = vault_with_ledger(Arc::new(honest_chain()), s.clone(), c.clone(), Ledger::open(&path).unwrap());
+        assert!(v.register_decree_bytes(&enc(&big)).await.accepted);
+        // part 1 of a two-part payment confirms before the "crash"
+        let r = v.verify_and_settle_bytes(&enc(&two_part(10_000, 1, 100_000, 1))).await;
+        assert_eq!(r.status, S::Confirmed as i32, "{}", r.message);
+        // a single-part purchase on a second decree uses most of today's limit
+        let mut d2 = big.clone();
+        d2.decree_id = vec![8u8; 16];
+        assert!(v.register_decree_bytes(&enc(&d2)).await.accepted);
+        let mut p = proposal(190_000, 2);
+        p.decree_id = vec![8u8; 16];
+        let r = v.verify_and_settle_bytes(&enc(&p)).await;
+        assert_eq!(r.status, S::Confirmed as i32, "{}", r.message);
+    } // vault + ledger dropped: process "restarts"
+
+    let s = settler(confirmed());
+    let v = vault_with_ledger(Arc::new(honest_chain()), s.clone(), c.clone(), Ledger::open(&path).unwrap());
+    // Decrees are in memory, so JANA re-registers after a restart.
+    assert!(v.register_decree_bytes(&enc(&big)).await.accepted);
+
+    // 1. A nonce burned before the restart is still burned.
+    let r = v.verify_and_settle_bytes(&enc(&two_part(90_000, 2, 100_000, 1))).await;
+    assert_rejected(&r, &s, R::NonceReplay);
+
+    // 2. The daily total persisted: 10_000 + 190_000 = 200_000 spent; 90_000 more would hit 290_000 (ok),
+    //    and part 2 is valid because part 1's CONFIRMED record persisted too.
+    let r = v.verify_and_settle_bytes(&enc(&two_part(90_000, 2, 100_000, 3))).await;
+    assert_eq!(r.status, S::Confirmed as i32, "{}", r.message);
+
+    // 3. Now 290_000 spent today; another 20_000 on a fresh decree exceeds max_daily_units = 300_000.
+    let mut d3 = big.clone();
+    d3.decree_id = vec![9u8; 16];
+    assert!(v.register_decree_bytes(&enc(&d3)).await.accepted);
+    let mut p = proposal(20_000, 4);
+    p.decree_id = vec![9u8; 16];
+    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    assert_eq!(r.status, S::Rejected as i32);
+    assert_eq!(reason(&r), R::DailyLimit, "{}", r.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 1, "only the post-restart part 2 reached the settler");
+    drop(v);
+    remove_db(&path);
+}
+
+#[tokio::test]
+async fn running_cap_per_decree_survives_restart() {
+    let path = temp_db("cap");
+    let c = cfg();
+    {
+        let s = settler(confirmed());
+        let v = vault_with_ledger(Arc::new(honest_chain()), s, c.clone(), Ledger::open(&path).unwrap());
+        assert!(v.register_decree_bytes(&enc(&decree())).await.accepted); // max_price 100_000
+        let r = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+        assert_eq!(r.status, S::Confirmed as i32);
+    }
+    let s = settler(confirmed());
+    let v = vault_with_ledger(Arc::new(honest_chain()), s.clone(), c, Ledger::open(&path).unwrap());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    // A fresh "part 1" for the same decree after restart is refused: part 1 is already on record.
+    let r = v.verify_and_settle_bytes(&enc(&two_part(9_500, 1, 95_000, 2))).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+    drop(v);
+    remove_db(&path);
+}
+
+// ---------------- real-chain guard (fix B) through the vault ----------------
+
+#[tokio::test]
+async fn alloy_settler_refuses_mock_attestation_end_to_end() {
+    use janus_vault::settlement::AlloySettler;
+    // Ephemeral key + closed local port: nothing can leave the box even if a guard failed.
+    let k = format!("0x{}", alloy::hex::encode(alloy::primitives::keccak256(format!("{:?}{}b", std::time::SystemTime::now(), std::process::id()))));
+    unsafe {
+        std::env::set_var("TEST_RPC_URL_B", "http://127.0.0.1:1");
+        std::env::set_var("TEST_SIGNER_KEY_B", &k);
+    }
+    let chain: Arc<dyn ChainReader> = Arc::new(honest_chain()); // MockChain => attestation source Mock
+    let settler = AlloySettler::from_env("TEST_RPC_URL_B", "TEST_SIGNER_KEY_B", Duration::from_secs(1), Duration::from_secs(1), chain.clone()).unwrap();
+    let payer = settler.from_address();
+    let mut ch = honest_chain();
+    ch.token_balances.insert((USDC, payer), U256::from(5_000_000u64));
+    ch.eth.insert(payer, U256::from(10u64.pow(15)));
+    ch.nonces.insert(payer, 7);
+    let chain: Arc<dyn ChainReader> = Arc::new(ch);
+    let v = janus_vault::vault::Vault::new(cfg(), chain, Arc::new(settler), Arc::new(|| NOW), Ledger::open_memory().unwrap());
+    let mut d = decree();
+    d.payer_address = payer.to_vec();
+    assert!(v.register_decree_bytes(&enc(&d)).await.accepted);
+    let r = v.verify_and_settle_bytes(&enc(&proposal(80_000, 1))).await;
+    assert_eq!(r.status, S::NotSent as i32);
+    assert!(r.message.contains("not real"), "{}", r.message);
+    assert!(r.tx_hash.is_empty() && r.amount_units == 0);
 }
 
 // ---------------- Mandatory independent on-chain check ----------------
@@ -340,6 +517,10 @@ fn safe_defaults() {
     assert!(C::from_toml_str("first_part_bps = 10000").is_err());
     let b = C::from_toml_str(include_str!("../config/janus.toml")).unwrap();
     assert!(!b.settlement_enabled && !b.allow_mainnet);
+    // Shipped config mirrors HERMES two_part mode and pins a ledger file.
+    assert!(b.require_two_part && b.first_part_bps == 1000 && b.db_path.ends_with(".sqlite"));
+    assert!(C::from_toml_str("first_part_bps = 0").is_err());
+    assert!(C::from_toml_str("db_path = \"\"").is_err());
 }
 
 #[test]

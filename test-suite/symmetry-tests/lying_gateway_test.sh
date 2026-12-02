@@ -20,4 +20,9 @@ run_case deadline_past              DEADLINE_INVALID               same
 run_case token_no_code              ONCHAIN_TOKEN_NO_CODE          SKIP
 run_case decimals_18                ONCHAIN_DECIMALS_MISMATCH      SKIP
 run_case rpc_down                   ONCHAIN_RPC_UNAVAILABLE        SKIP
+# Two-part split lies (round 1, fix C): JANUS re-derives the split from its own first_part_bps.
+run_case split_skip_first_part      PART_SPLIT_INVALID             same
+run_case split_part2_without_part1  PART_SPLIT_INVALID             same
+run_case split_wrong_first_part     PART_SPLIT_INVALID             same
+run_case split_total_lie            AMOUNT_OVER_MAX_PRICE          same
 finish lying_gateway

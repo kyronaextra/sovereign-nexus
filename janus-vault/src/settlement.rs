@@ -10,8 +10,8 @@
 //! decree's `payer_address`. The key is never logged, returned, or put in errors.
 //!
 //! Two guards live here, not in the caller:
-//! * **Real-chain guard (fix B):** `settle` refuses when the attestation source is not `Real`
-//!   unless `allow_mock` was set on the settler.
+//! * **Real-chain guard (fix B):** `settle` refuses whenever the attestation source is not `Real`.
+//!   There is no override (`serve` also keeps its own outer guard as defense in depth).
 //! * **State re-check (fix D):** immediately before signing, chain id, payer balance and payer
 //!   nonce are re-read; any drift, shortfall or RPC error aborts with `SETTLEMENT_STATE_CHANGED`.
 
@@ -84,8 +84,6 @@ pub struct AlloySettler {
     rpc_url: String,
     receipt_timeout: Duration,
     check_timeout: Duration,
-    /// Allow signing against a mock attestation (tests only; `serve` leaves this false).
-    allow_mock: bool,
     /// Reader used for the pre-sign re-check. `serve` wires the same reader JANUS already holds.
     chain: std::sync::Arc<dyn ChainReader>,
 }
@@ -95,7 +93,6 @@ impl std::fmt::Debug for AlloySettler {
         f.debug_struct("AlloySettler")
             .field("from", &self.signer.address())
             .field("key", &"<redacted>")
-            .field("allow_mock", &self.allow_mock)
             .finish()
     }
 }
@@ -117,13 +114,7 @@ impl AlloySettler {
         let signer: PrivateKeySigner = key.trim().parse()
             .map_err(|_| format!("{signer_key_env} is not a valid hex private key"))?;
         drop(key);
-        Ok(Self { signer, rpc_url, receipt_timeout, check_timeout, allow_mock: false, chain })
-    }
-
-    /// Test/diagnostic hook: permit settlement against a mock attestation.
-    pub fn allow_mock(mut self) -> Self {
-        self.allow_mock = true;
-        self
+        Ok(Self { signer, rpc_url, receipt_timeout, check_timeout, chain })
     }
 
     pub fn from_address(&self) -> alloy::primitives::Address {
@@ -174,9 +165,9 @@ impl AlloySettler {
 impl Settler for AlloySettler {
     async fn settle(&self, v: VerifiedDecree) -> SettleOutcome {
         // (B) Real-chain guard: never sign against a mock/unavailable attestation.
-        if v.attestation().source() != ChainKind::Real && !self.allow_mock {
+        if v.attestation().source() != ChainKind::Real {
             return SettleOutcome::not_sent(format!(
-                "attestation source is {:?}, not real (allow_mock = false)",
+                "attestation source is {:?}, not real: settlement refused",
                 v.attestation().source()
             ));
         }
@@ -226,7 +217,7 @@ impl Settler for AlloySettler {
 mod tests {
     use super::*;
     use crate::chain::{ChainError, ChainKind, ChainReader};
-    use crate::symmetry::{USDC_ARBITRUM_SEPOLIA, VerifiedDecree, OnChainAttestation};
+    use crate::symmetry::VerifiedDecree;
     use alloy::primitives::{address, Address, U256};
 
     const PAYER: Address = address!("00000000000000000000000000000000000000aa");
@@ -238,70 +229,67 @@ mod tests {
         chain_id: u64,
         bal: u128,
         nonce: u64,
+        /// When true, every balance read fails as if the node went away.
+        fail: bool,
     }
     #[tonic::async_trait]
     impl ChainReader for Fixed {
         async fn chain_id(&self) -> Result<u64, ChainError> { Ok(self.chain_id) }
         async fn code_len(&self, _: Address) -> Result<usize, ChainError> { Ok(1) }
         async fn erc20_decimals(&self, _: Address) -> Result<u8, ChainError> { Ok(6) }
-        async fn erc20_balance(&self, _: Address, _: Address) -> Result<U256, ChainError> { Ok(U256::from(self.bal)) }
+        async fn erc20_balance(&self, _: Address, _: Address) -> Result<U256, ChainError> {
+            if self.fail {
+                return Err(ChainError::Unavailable("node down".into()));
+            }
+            Ok(U256::from(self.bal))
+        }
         async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::from(10u64.pow(15))) }
         async fn nonce(&self, _: Address) -> Result<u64, ChainError> { Ok(self.nonce) }
         fn describe(&self) -> String { "fixed".into() }
         fn kind(&self) -> ChainKind { self.kind }
     }
 
-    fn vd(source: ChainKind, amount: u64, nonce: u64) -> VerifiedDecree {
-        // Build via a raw attestation by going through the public getters only; the struct is sealed,
-        // so tests inside the crate can construct it directly.
-        VerifiedDecree {
-            decree_id: [1u8; 16],
-            proposal_nonce: [2u8; 16],
-            chain_id: 421_614,
-            token: USDC_ARBITRUM_SEPOLIA,
-            payer: PAYER,
-            merchant: MERCHANT,
-            amount_units: amount,
-            part: 1,
-            total_parts: 1,
-            attestation: OnChainAttestation {
-                source,
-                chain_id: 421_614,
-                token_code_len: 1,
-                decimals: 6,
-                payer_usdc: U256::from(amount),
-                payer_eth_wei: U256::from(10u64.pow(15)),
-                payer_nonce: nonce,
-                merchant_is_contract: false,
-            },
-        }
+    fn vd(source: ChainKind, amount: u64, nonce: u64, payer: Address) -> VerifiedDecree {
+        VerifiedDecree::for_test(source, payer, MERCHANT, amount, U256::from(amount), nonce)
     }
 
-    fn settler_for(reader: std::sync::Arc<dyn ChainReader>, allow_mock: bool) -> AlloySettler {
+    /// Settler with an EPHEMERAL key derived at test time (no key literal in the repo) and an RPC
+    /// URL that points at a closed local port, so nothing can ever leave the box.
+    fn settler_for(reader: std::sync::Arc<dyn ChainReader>) -> AlloySettler {
+        let k = format!(
+            "0x{}",
+            alloy::hex::encode(alloy::primitives::keccak256(format!("{:?}{}settle", std::time::SystemTime::now(), std::process::id())))
+        );
         unsafe {
             std::env::set_var("TEST_RPC_SETTLE_X", "http://127.0.0.1:1");
-            std::env::set_var("TEST_KEY_SETTLE_X", "0x0000000000000000000000000000000000000000000000000000000000000001");
+            std::env::set_var("TEST_KEY_SETTLE_X", &k);
         }
-        let mut s = AlloySettler::from_env(
-            "TEST_RPC_SETTLE_X", "TEST_KEY_SETTLE_X",
-            Duration::from_secs(1), Duration::from_secs(1), reader,
-        ).unwrap();
-        if allow_mock { s.allow_mock = true; }
-        s
+        AlloySettler::from_env("TEST_RPC_SETTLE_X", "TEST_KEY_SETTLE_X", Duration::from_secs(1), Duration::from_secs(1), reader).unwrap()
     }
 
-    // FIX (B): a mock attestation is refused unless allow_mock is set.
+    // FIX (B): a mock (or unavailable) attestation is refused inside AlloySettler itself, even with
+    // a valid signer whose address IS the payer. There is no override.
     #[tokio::test]
-    async fn mock_attestation_refused_without_allow_mock() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Mock, chain_id: 421_614, bal: 1000, nonce: 0 });
-        let s = settler_for(reader, false);
-        // Force signer address == payer by rebuilding a decree with the signer's own address.
-        let signer_addr = s.from_address();
-        let mut v = vd(ChainKind::Mock, 100, 0);
-        v.payer = signer_addr;
-        let out = s.settle(v).await;
-        match out {
-            SettleOutcome::NotSent { reason, .. } => assert!(reason.contains("not real")),
+    async fn mock_attestation_always_refused() {
+        for kind in [ChainKind::Mock, ChainKind::Unavailable] {
+            // Even a reader claiming Real cannot rescue an attestation produced by a mock.
+            let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, nonce: 0, fail: false });
+            let s = settler_for(reader);
+            let v = vd(kind, 100, 0, s.from_address());
+            match s.settle(v).await {
+                SettleOutcome::NotSent { reason, code: None } => assert!(reason.contains("not real"), "{reason}"),
+                other => panic!("want NotSent, got {other:?}"),
+            }
+        }
+    }
+
+    // Non-custodial guard still runs: signer != payer is refused before any read.
+    #[tokio::test]
+    async fn signer_must_be_payer() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, nonce: 0, fail: false });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 0, PAYER)).await {
+            SettleOutcome::NotSent { reason, .. } => assert!(reason.contains("payer"), "{reason}"),
             other => panic!("want NotSent, got {other:?}"),
         }
     }
@@ -309,11 +297,9 @@ mod tests {
     // FIX (D): nonce drift between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
     #[tokio::test]
     async fn nonce_drift_aborts_with_typed_code() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, nonce: 5 });
-        let s = settler_for(reader, true);
-        let signer_addr = s.from_address();
-        let mut v = vd(ChainKind::Real, 100, 4); // attestation says nonce 4, reader says 5
-        v.payer = signer_addr;
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, nonce: 5, fail: false });
+        let s = settler_for(reader);
+        let v = vd(ChainKind::Real, 100, 4, s.from_address()); // attestation says nonce 4, reader says 5
         match s.settle(v).await {
             SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
             other => panic!("want SettlementStateChanged, got {other:?}"),
@@ -323,14 +309,34 @@ mod tests {
     // FIX (D): balance shortfall between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
     #[tokio::test]
     async fn balance_drift_aborts_with_typed_code() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 50, nonce: 4 });
-        let s = settler_for(reader, true);
-        let signer_addr = s.from_address();
-        let mut v = vd(ChainKind::Real, 100, 4); // attestation says 100 available, reader has 50
-        v.payer = signer_addr;
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 50, nonce: 4, fail: false });
+        let s = settler_for(reader);
+        let v = vd(ChainKind::Real, 100, 4, s.from_address()); // attestation says 100 available, reader has 50
         match s.settle(v).await {
             SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
             other => panic!("want SettlementStateChanged, got {other:?}"),
+        }
+    }
+
+    // FIX (D): chain id drift between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
+    #[tokio::test]
+    async fn chain_id_drift_aborts_with_typed_code() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 42_161, bal: 10_000, nonce: 4, fail: false });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
+            other => panic!("want SettlementStateChanged, got {other:?}"),
+        }
+    }
+
+    // FIX (D): an RPC failure during the re-read fails closed (nothing signed).
+    #[tokio::test]
+    async fn recheck_rpc_failure_fails_closed() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, nonce: 4, fail: true });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::OnchainRpcUnavailable), .. } => {}
+            other => panic!("want OnchainRpcUnavailable, got {other:?}"),
         }
     }
 }

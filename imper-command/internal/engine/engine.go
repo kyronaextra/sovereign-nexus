@@ -167,6 +167,8 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			ChainId: in.GetChainId(), TokenAddress: tokenB,
 			Proof:         &pb.ProofRequirement{Type: proofType, Sha256Commitment: commit},
 			ProposalNonce: nonce(), DeadlineUnix: deadline, Part: part, TotalParts: uint32(len(parts)),
+			// JANUS re-derives the split from the whole price, so a lying IMPER cannot skip part 1.
+			TotalAmountUnits: deal.Amount,
 			// Reported: IMPER has no RPC of its own yet, so it reports nothing. JANUS reads the chain itself.
 		}
 		r, err := e.Vault.VerifyAndSettle(ctx, prop)
@@ -197,12 +199,17 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		}, e.Cfg.Mush.MaxBytes)
 		if err != nil {
 			out.Message = fmt.Sprintf("paid part %d but seller did not deliver: %v", part, err)
+			if int(part) < len(parts) {
+				markPartial(out) // later parts withheld: only part of the price moved
+				out.Message += "; remaining payment withheld"
+			}
 			return out, nil
 		}
 		if delivered == nil {
 			if err := directives.VerifyProof(body, commitHex); err != nil {
 				out.Message = err.Error()
-				if len(parts) > 1 {
+				if int(part) < len(parts) {
+					markPartial(out)
 					out.Message += "; remaining payment withheld"
 				}
 				return out, nil

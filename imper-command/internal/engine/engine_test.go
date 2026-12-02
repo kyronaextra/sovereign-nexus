@@ -188,10 +188,7 @@ func TestHermesSendsNoIdentity(t *testing.T) {
 	s, srv := seller(nil)
 	defer srv.Close()
 	_, _ = newEngine(confirmed(), srv.URL).SubmitDecree(context.Background(), intent())
-	allowed := map[string]bool{
-		"X-Max-Price": true, "X-Intent-Id": true, "X-Payment": true,
-		"User-Agent": true, "Accept-Encoding": true, "Connection": true,
-	}
+	allowed := map[string]bool{"X-Max-Price": true, "X-Intent-Id": true, "X-Payment": true, "User-Agent": true, "Accept-Encoding": true}
 	for _, h := range s.Headers {
 		for k := range h {
 			if !allowed[http.CanonicalHeaderKey(k)] {
@@ -261,7 +258,6 @@ func TestGrpcErrorAfterPartOneReportsPartial(t *testing.T) {
 func TestPartTwoRejectedKeepsPartOneHash(t *testing.T) {
 	_, srv := seller(nil)
 	defer srv.Close()
-	v := &fakeVault{status: pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED}
 	// First call confirms, second call rejects.
 	seq := &seqVault{first: confirmed(), second: &fakeVault{status: pb.SettlementStatus_SETTLEMENT_STATUS_REJECTED}}
 	r, _ := newEngine(seq, srv.URL).SubmitDecree(context.Background(), intent())
@@ -286,4 +282,66 @@ func (s *seqVault) VerifyAndSettle(ctx context.Context, p *pb.SettlementProposal
 		return s.first.VerifyAndSettle(ctx, p)
 	}
 	return s.second.VerifyAndSettle(ctx, p)
+}
+
+// FIX (A): part 1 confirmed, seller's proof is wrong -> part 2 withheld and the receipt is PARTIAL
+// (not CONFIRMED), carrying part 1's hash and amount.
+func TestWrongHashAfterPartOneReportsPartial(t *testing.T) {
+	_, srv := seller(func(s *mockseller.Seller) { s.WrongHash = true })
+	defer srv.Close()
+	r, _ := newEngine(confirmed(), srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.TxHash != "0xfake01" || r.AmountUnits != 8000 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// FIX (A): part 1 confirmed, seller unreachable for delivery -> PARTIAL, part 2 never proposed.
+func TestSellerGoneAfterPartOneReportsPartial(t *testing.T) {
+	_, srv := seller(nil)
+	v := &closingVault{inner: confirmed(), close: srv.Close}
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.AmountUnits != 8000 || len(v.inner.proposals) != 1 {
+		t.Fatalf("proposals=%d receipt=%+v", len(v.inner.proposals), r)
+	}
+	if !strings.Contains(r.Message, "withheld") {
+		t.Fatalf("message: %s", r.Message)
+	}
+}
+
+// FIX (A): a gRPC error on part 1 (nothing confirmed) stays NOT_SENT, never PARTIAL.
+func TestGrpcErrorOnPartOneStaysNotSent(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	v := confirmed()
+	v.failOnPart = 1
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_NOT_SENT || r.AmountUnits != 0 || r.TxHash != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// FIX (C) wiring: every proposal declares the whole deal price so JANUS can re-derive the split.
+func TestProposalsCarryTotalAmount(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	v := confirmed()
+	_, _ = newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	for _, p := range v.proposals {
+		if p.TotalAmountUnits != 80000 || p.TotalParts != 2 {
+			t.Fatalf("proposal %d: total=%d parts=%d", p.Part, p.TotalAmountUnits, p.TotalParts)
+		}
+	}
+}
+
+// closingVault confirms like inner, then shuts the seller down before IMPER fetches the data.
+type closingVault struct {
+	inner *fakeVault
+	close func()
+	once  sync.Once
+}
+
+func (c *closingVault) VerifyAndSettle(ctx context.Context, p *pb.SettlementProposal) (*pb.Receipt, error) {
+	r, err := c.inner.VerifyAndSettle(ctx, p)
+	c.once.Do(c.close)
+	return r, err
 }

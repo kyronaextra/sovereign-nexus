@@ -277,6 +277,7 @@ const (
 	RejectionReason_PART_INVALID              RejectionReason = 36
 	RejectionReason_PROOF_INVALID             RejectionReason = 37
 	RejectionReason_PAYER_INVALID             RejectionReason = 38
+	RejectionReason_PART_SPLIT_INVALID        RejectionReason = 39 // part 1 not the configured bps, or part 2 without a part 1
 	// Independent on-chain check (JANUS's own RPC; fail closed)
 	RejectionReason_ONCHAIN_RPC_UNAVAILABLE      RejectionReason = 50
 	RejectionReason_ONCHAIN_CHAIN_ID_MISMATCH    RejectionReason = 51
@@ -288,6 +289,10 @@ const (
 	RejectionReason_GHOST_BALANCE                RejectionReason = 57 // IMPER-reported USDC balance != on-chain balance
 	RejectionReason_REPORTED_CHAIN_MISMATCH      RejectionReason = 58 // IMPER-reported chain id != on-chain chain id
 	RejectionReason_REPORTED_NONCE_MISMATCH      RejectionReason = 59 // IMPER-reported payer nonce != on-chain nonce
+	// Settlement-time re-check (state drifted between verify and sign)
+	RejectionReason_SETTLEMENT_STATE_CHANGED RejectionReason = 60
+	// JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
+	RejectionReason_LEDGER_UNAVAILABLE RejectionReason = 61
 )
 
 // Enum value maps for RejectionReason.
@@ -321,6 +326,7 @@ var (
 		36: "PART_INVALID",
 		37: "PROOF_INVALID",
 		38: "PAYER_INVALID",
+		39: "PART_SPLIT_INVALID",
 		50: "ONCHAIN_RPC_UNAVAILABLE",
 		51: "ONCHAIN_CHAIN_ID_MISMATCH",
 		52: "ONCHAIN_TOKEN_NO_CODE",
@@ -331,6 +337,8 @@ var (
 		57: "GHOST_BALANCE",
 		58: "REPORTED_CHAIN_MISMATCH",
 		59: "REPORTED_NONCE_MISMATCH",
+		60: "SETTLEMENT_STATE_CHANGED",
+		61: "LEDGER_UNAVAILABLE",
 	}
 	RejectionReason_value = map[string]int32{
 		"REJECTION_REASON_UNSPECIFIED": 0,
@@ -361,6 +369,7 @@ var (
 		"PART_INVALID":                 36,
 		"PROOF_INVALID":                37,
 		"PAYER_INVALID":                38,
+		"PART_SPLIT_INVALID":           39,
 		"ONCHAIN_RPC_UNAVAILABLE":      50,
 		"ONCHAIN_CHAIN_ID_MISMATCH":    51,
 		"ONCHAIN_TOKEN_NO_CODE":        52,
@@ -371,6 +380,8 @@ var (
 		"GHOST_BALANCE":                57,
 		"REPORTED_CHAIN_MISMATCH":      58,
 		"REPORTED_NONCE_MISMATCH":      59,
+		"SETTLEMENT_STATE_CHANGED":     60,
+		"LEDGER_UNAVAILABLE":           61,
 	}
 )
 
@@ -409,6 +420,7 @@ const (
 	SettlementStatus_SETTLEMENT_STATUS_SUBMITTED   SettlementStatus = 2 // tx hash exists, not yet confirmed
 	SettlementStatus_SETTLEMENT_STATUS_CONFIRMED   SettlementStatus = 3 // tx hash confirmed on chain (receipt status = success)
 	SettlementStatus_SETTLEMENT_STATUS_REJECTED    SettlementStatus = 4 // refused by JANUS; nothing sent
+	SettlementStatus_SETTLEMENT_STATUS_PARTIAL     SettlementStatus = 5 // some parts confirmed on chain, others not sent (tx hash on the payment)
 )
 
 // Enum value maps for SettlementStatus.
@@ -419,6 +431,7 @@ var (
 		2: "SETTLEMENT_STATUS_SUBMITTED",
 		3: "SETTLEMENT_STATUS_CONFIRMED",
 		4: "SETTLEMENT_STATUS_REJECTED",
+		5: "SETTLEMENT_STATUS_PARTIAL",
 	}
 	SettlementStatus_value = map[string]int32{
 		"SETTLEMENT_STATUS_UNSPECIFIED": 0,
@@ -426,6 +439,7 @@ var (
 		"SETTLEMENT_STATUS_SUBMITTED":   2,
 		"SETTLEMENT_STATUS_CONFIRMED":   3,
 		"SETTLEMENT_STATUS_REJECTED":    4,
+		"SETTLEMENT_STATUS_PARTIAL":     5,
 	}
 )
 
@@ -698,21 +712,22 @@ func (x *ReportedChainState) GetPayerNonce() uint64 {
 
 // IMPER -> JANUS (Janus.VerifyAndSettle)
 type SettlementProposal struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Version         uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`                                       // must be 1
-	DecreeId        []byte                 `protobuf:"bytes,2,opt,name=decree_id,json=decreeId,proto3" json:"decree_id,omitempty"`                      // exactly 16 bytes; must match a decree JANA registered with JANUS
-	MerchantAddress []byte                 `protobuf:"bytes,3,opt,name=merchant_address,json=merchantAddress,proto3" json:"merchant_address,omitempty"` // exactly 20 bytes
-	AmountUnits     uint64                 `protobuf:"varint,4,opt,name=amount_units,json=amountUnits,proto3" json:"amount_units,omitempty"`
-	ChainId         uint64                 `protobuf:"varint,5,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
-	TokenAddress    []byte                 `protobuf:"bytes,6,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`    // exactly 20 bytes
-	Proof           *ProofRequirement      `protobuf:"bytes,7,opt,name=proof,proto3" json:"proof,omitempty"`                                      // required (Quality Floor)
-	ProposalNonce   []byte                 `protobuf:"bytes,8,opt,name=proposal_nonce,json=proposalNonce,proto3" json:"proposal_nonce,omitempty"` // exactly 16 bytes; JANUS rejects replays
-	DeadlineUnix    int64                  `protobuf:"varint,9,opt,name=deadline_unix,json=deadlineUnix,proto3" json:"deadline_unix,omitempty"`
-	Part            uint32                 `protobuf:"varint,10,opt,name=part,proto3" json:"part,omitempty"`                               // 1..total_parts
-	TotalParts      uint32                 `protobuf:"varint,11,opt,name=total_parts,json=totalParts,proto3" json:"total_parts,omitempty"` // 1 or 2
-	Reported        *ReportedChainState    `protobuf:"bytes,12,opt,name=reported,proto3" json:"reported,omitempty"`                        // optional; if present it must match JANUS's own RPC reads
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Version          uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`                                       // must be 1
+	DecreeId         []byte                 `protobuf:"bytes,2,opt,name=decree_id,json=decreeId,proto3" json:"decree_id,omitempty"`                      // exactly 16 bytes; must match a decree JANA registered with JANUS
+	MerchantAddress  []byte                 `protobuf:"bytes,3,opt,name=merchant_address,json=merchantAddress,proto3" json:"merchant_address,omitempty"` // exactly 20 bytes
+	AmountUnits      uint64                 `protobuf:"varint,4,opt,name=amount_units,json=amountUnits,proto3" json:"amount_units,omitempty"`
+	ChainId          uint64                 `protobuf:"varint,5,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
+	TokenAddress     []byte                 `protobuf:"bytes,6,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`    // exactly 20 bytes
+	Proof            *ProofRequirement      `protobuf:"bytes,7,opt,name=proof,proto3" json:"proof,omitempty"`                                      // required (Quality Floor)
+	ProposalNonce    []byte                 `protobuf:"bytes,8,opt,name=proposal_nonce,json=proposalNonce,proto3" json:"proposal_nonce,omitempty"` // exactly 16 bytes; JANUS rejects replays
+	DeadlineUnix     int64                  `protobuf:"varint,9,opt,name=deadline_unix,json=deadlineUnix,proto3" json:"deadline_unix,omitempty"`
+	Part             uint32                 `protobuf:"varint,10,opt,name=part,proto3" json:"part,omitempty"`                                                   // 1..total_parts
+	TotalParts       uint32                 `protobuf:"varint,11,opt,name=total_parts,json=totalParts,proto3" json:"total_parts,omitempty"`                     // 1 or 2
+	Reported         *ReportedChainState    `protobuf:"bytes,12,opt,name=reported,proto3" json:"reported,omitempty"`                                            // optional; if present it must match JANUS's own RPC reads
+	TotalAmountUnits uint64                 `protobuf:"varint,13,opt,name=total_amount_units,json=totalAmountUnits,proto3" json:"total_amount_units,omitempty"` // whole deal price across all parts; == amount_units when total_parts = 1.
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SettlementProposal) Reset() {
@@ -827,6 +842,13 @@ func (x *SettlementProposal) GetReported() *ReportedChainState {
 		return x.Reported
 	}
 	return nil
+}
+
+func (x *SettlementProposal) GetTotalAmountUnits() uint64 {
+	if x != nil {
+		return x.TotalAmountUnits
+	}
+	return 0
 }
 
 type SymmetryCheck struct {
@@ -1227,7 +1249,7 @@ const file_nexus_proto_rawDesc = "" +
 	"\bchain_id\x18\x01 \x01(\x04R\achainId\x12(\n" +
 	"\x10payer_usdc_units\x18\x02 \x01(\x04R\x0epayerUsdcUnits\x12\x1f\n" +
 	"\vpayer_nonce\x18\x03 \x01(\x04R\n" +
-	"payerNonce\"\xc6\x03\n" +
+	"payerNonce\"\xf4\x03\n" +
 	"\x12SettlementProposal\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x1b\n" +
 	"\tdecree_id\x18\x02 \x01(\fR\bdecreeId\x12)\n" +
@@ -1242,7 +1264,8 @@ const file_nexus_proto_rawDesc = "" +
 	" \x01(\rR\x04part\x12\x1f\n" +
 	"\vtotal_parts\x18\v \x01(\rR\n" +
 	"totalParts\x128\n" +
-	"\breported\x18\f \x01(\v2\x1c.nexus.v1.ReportedChainStateR\breported\"n\n" +
+	"\breported\x18\f \x01(\v2\x1c.nexus.v1.ReportedChainStateR\breported\x12,\n" +
+	"\x12total_amount_units\x18\r \x01(\x04R\x10totalAmountUnits\"n\n" +
 	"\rSymmetryCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06passed\x18\x02 \x01(\bR\x06passed\x121\n" +
@@ -1292,7 +1315,7 @@ const file_nexus_proto_rawDesc = "" +
 	"\tProofType\x12\x1a\n" +
 	"\x16PROOF_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROOF_TYPE_HASH\x10\x01\x12\x17\n" +
-	"\x13PROOF_TYPE_TWO_PART\x10\x02*\xaf\a\n" +
+	"\x13PROOF_TYPE_TWO_PART\x10\x02*\xfd\a\n" +
 	"\x0fRejectionReason\x12 \n" +
 	"\x1cREJECTION_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPARSE_MALFORMED\x10\x01\x12\x17\n" +
@@ -1321,7 +1344,8 @@ const file_nexus_proto_rawDesc = "" +
 	"\vDAILY_LIMIT\x10#\x12\x10\n" +
 	"\fPART_INVALID\x10$\x12\x11\n" +
 	"\rPROOF_INVALID\x10%\x12\x11\n" +
-	"\rPAYER_INVALID\x10&\x12\x1b\n" +
+	"\rPAYER_INVALID\x10&\x12\x16\n" +
+	"\x12PART_SPLIT_INVALID\x10'\x12\x1b\n" +
 	"\x17ONCHAIN_RPC_UNAVAILABLE\x102\x12\x1d\n" +
 	"\x19ONCHAIN_CHAIN_ID_MISMATCH\x103\x12\x19\n" +
 	"\x15ONCHAIN_TOKEN_NO_CODE\x104\x12\x1d\n" +
@@ -1331,13 +1355,16 @@ const file_nexus_proto_rawDesc = "" +
 	"\x1cONCHAIN_MERCHANT_IS_CONTRACT\x108\x12\x11\n" +
 	"\rGHOST_BALANCE\x109\x12\x1b\n" +
 	"\x17REPORTED_CHAIN_MISMATCH\x10:\x12\x1b\n" +
-	"\x17REPORTED_NONCE_MISMATCH\x10;*\xb7\x01\n" +
+	"\x17REPORTED_NONCE_MISMATCH\x10;\x12\x1c\n" +
+	"\x18SETTLEMENT_STATE_CHANGED\x10<\x12\x16\n" +
+	"\x12LEDGER_UNAVAILABLE\x10=*\xd6\x01\n" +
 	"\x10SettlementStatus\x12!\n" +
 	"\x1dSETTLEMENT_STATUS_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSETTLEMENT_STATUS_NOT_SENT\x10\x01\x12\x1f\n" +
 	"\x1bSETTLEMENT_STATUS_SUBMITTED\x10\x02\x12\x1f\n" +
 	"\x1bSETTLEMENT_STATUS_CONFIRMED\x10\x03\x12\x1e\n" +
-	"\x1aSETTLEMENT_STATUS_REJECTED\x10\x042C\n" +
+	"\x1aSETTLEMENT_STATUS_REJECTED\x10\x04\x12\x1d\n" +
+	"\x19SETTLEMENT_STATUS_PARTIAL\x10\x052C\n" +
 	"\x05Imper\x12:\n" +
 	"\fSubmitDecree\x12\x17.nexus.v1.W4RomanDecree\x1a\x11.nexus.v1.Receipt2\x98\x01\n" +
 	"\x05Janus\x12K\n" +

@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::chain::{ChainError, ChainKind, ChainReader};
 use crate::config::JanusConfig;
-use crate::ledger::Ledger;
+use crate::ledger::{LedgerView, PartStatus};
 use crate::parser::{ParsedDecree, ParsedProposal, Rejection};
 use crate::pb::{RejectionReason as R, SymmetryCheck, SymmetryResult};
 use crate::{ARBITRUM_ONE_CHAIN_ID, ARBITRUM_SEPOLIA_CHAIN_ID};
@@ -123,15 +123,17 @@ fn reject(checks: Checks, onchain: bool, reason: R, detail: impl Into<String>) -
 }
 
 /// Offline symmetry: every check runs (no short-circuit) so the receipt lists all failures.
-/// `spent` is the ledger total already recorded against this decree (0 for a first part).
-fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, ledger: &mut Ledger, now: i64, spent: u64, c: &mut Checks) {
-    let id = hex16(&decree.decree_id);
+/// `view` is one consistent read of the durable ledger for this decree and nonce.
+fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, view: &LedgerView, now: i64, c: &mut Checks) {
+    let spent = view.spent_on_decree;
     c.push("decree_id_match", p.decree_id == decree.decree_id, R::DecreeNotRegistered);
     c.push("decree_not_expired", decree.expires_at_unix > now, R::DecreeExpired);
     c.push("amount_positive", p.amount_units > 0, R::AmountZero);
     c.push(
         "amount_within_max_price",
-        p.amount_units <= decree.max_price_units && spent.saturating_add(p.amount_units) <= decree.max_price_units,
+        p.amount_units <= decree.max_price_units
+            && p.total_amount_units <= decree.max_price_units
+            && spent.saturating_add(p.amount_units) <= decree.max_price_units,
         R::AmountOverMaxPrice,
     );
     c.push("payer_valid", decree.payer != Address::ZERO, R::PayerInvalid);
@@ -144,51 +146,56 @@ fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, ledger:
     c.push("token_is_canonical_usdc", canon.is_some() && canon == Some(decree.token), R::TokenNotCanonicalUsdc);
     c.push("token_matches_decree", p.token == decree.token, R::TokenMismatch);
     c.push("deadline_valid", p.deadline_unix > now && p.deadline_unix <= decree.expires_at_unix, R::DeadlineInvalid);
-    c.push("nonce_unused", !ledger.nonce_used(&hex16(&p.proposal_nonce)), R::NonceReplay);
+    c.push("nonce_unused", !view.nonce_used, R::NonceReplay);
     c.push("per_tx_limit", p.amount_units <= cfg.max_per_tx_units, R::PerTxLimit);
-    let today = ledger.spent_today(now);
-    c.push("daily_limit", today.saturating_add(p.amount_units) <= cfg.max_daily_units, R::DailyLimit);
-    let split_ok = part_split_valid(p, cfg.first_part_bps, spent);
+    c.push("daily_limit", view.spent_today.saturating_add(p.amount_units) <= cfg.max_daily_units, R::DailyLimit);
     c.push("part_valid", (1..=2).contains(&p.total_parts) && p.part >= 1 && p.part <= p.total_parts, R::PartInvalid);
-    c.push("part_split_valid", split_ok, R::PartSplitInvalid);
+    c.push("part_split_valid", part_split_valid(p, cfg, view), R::PartSplitInvalid);
     c.push("proof_commitment_nonzero", p.sha256_commitment != [0u8; 32], R::ProofInvalid);
-    let _ = id;
 }
 
-/// FIX (C): enforce the two-part split. Part 1 must be `floor(total * bps / 10000)` of the eventual
-/// total. Part 2 must be `total - part1` and must follow a recorded part 1 (spent > 0).
+/// IMPER's split, re-derived by JANUS: `first = max(1, total * bps / 10000)`, `second = total - first`.
+/// Mirrors `directives.PlanParts` in imper-command. `None` when `total` is too small to split.
+pub fn plan_two_parts(total: u64, bps: u64) -> Option<(u64, u64)> {
+    if total < 2 || bps == 0 || bps >= 10_000 {
+        return None;
+    }
+    let first = ((u128::from(total) * u128::from(bps)) / 10_000).max(1) as u64;
+    Some((first, total - first))
+}
+
+/// FIX (C): enforce the two-part split exactly, against JANUS's own `first_part_bps` and the
+/// durable ledger. No rounding slack.
 ///
-/// `spent` is the amount already recorded against this decree:
-/// * `spent == 0`, `part == 1`: `amount` must equal `floor(total * bps / 10000)` where
-///   `total = amount + part2_expected`. Since JANUS sees part 1 first, "total" is inferred as
-///   `ceil(amount * 10000 / bps)`. The equality is checked against the *rounded* first part.
-/// * `spent > 0`, `part == 2`: `amount` must be `total - spent` for the inferred `total`.
-/// * single-part proposals (`total_parts == 1`) skip the split check.
-fn part_split_valid(p: &ParsedProposal, bps: u64, spent: u64) -> bool {
-    if p.total_parts == 1 {
-        return true;
-    }
-    if p.total_parts != 2 || bps == 0 || bps >= 10_000 {
-        return false;
-    }
-    match p.part {
-        1 => {
-            // Infer total from the first part, then require amount == floor(total * bps / 10000).
-            let inferred_total = (u128::from(p.amount_units) * 10_000).div_ceil(u128::from(bps));
-            let want_first = (inferred_total * u128::from(bps)) / 10_000;
-            // Guard against rounding drift: accept amount within the rounding window (+-1).
-            let diff = (u128::from(p.amount_units)).abs_diff(want_first);
-            p.amount_units >= 1 && diff <= 1
+/// * single part: `total_amount_units == amount_units`, the decree has no earlier part on record,
+///   and (when `require_two_part`) only an amount too small to split (< 2 units) may go in one part.
+/// * part 1 of 2: `amount == first(total)`, and no part of this decree is on record yet.
+/// * part 2 of 2: `amount == second(total)`, part 1 is on record as CONFIRMED (not just reserved or
+///   submitted) with the same total and `amount == first(total)`, and part 2 is not on record yet.
+fn part_split_valid(p: &ParsedProposal, cfg: &JanusConfig, view: &LedgerView) -> bool {
+    match (p.total_parts, p.part) {
+        (1, 1) => {
+            p.total_amount_units == p.amount_units
+                && view.parts.is_empty()
+                && (!cfg.require_two_part || p.amount_units < 2)
         }
-        2 => {
-            if spent == 0 {
+        (2, part) => {
+            let Some((first, second)) = plan_two_parts(p.total_amount_units, cfg.first_part_bps) else {
                 return false;
+            };
+            match part {
+                1 => p.amount_units == first && view.parts.is_empty(),
+                2 => {
+                    let part1_confirmed = view.part(1).is_some_and(|r| {
+                        r.status == PartStatus::Confirmed
+                            && r.total_parts == 2
+                            && r.total_amount_units == p.total_amount_units
+                            && r.amount_units == first
+                    });
+                    p.amount_units == second && part1_confirmed && view.part(2).is_none()
+                }
+                _ => false,
             }
-            // Part 2 must be the remainder of the same inferred total.
-            let inferred_total = (u128::from(spent) * 10_000).div_ceil(u128::from(bps));
-            let want_second = inferred_total.saturating_sub(u128::from(spent));
-            let diff = (u128::from(p.amount_units)).abs_diff(want_second);
-            p.amount_units >= 1 && diff <= 1
         }
         _ => false,
     }
@@ -308,16 +315,16 @@ async fn onchain(
 
 /// The only constructor of [`VerifiedDecree`]. Offline symmetry, then the mandatory on-chain check.
 ///
-/// `spent_on_decree` is the ledger total already reserved against this decree id; it is used both
-/// for the running-cap check and for the two-part split check (fix C).
+/// `view` is the durable ledger state for this decree/nonce (running cap, daily cap, nonce replay,
+/// two-part records). The caller reads it under the vault lock; a ledger read error must be turned
+/// into a rejection by the caller, never into an empty view.
 pub async fn verify(
     decree: Option<&ParsedDecree>,
     p: &ParsedProposal,
     cfg: &JanusConfig,
-    ledger: &mut Ledger,
+    view: &LedgerView,
     chain: &dyn ChainReader,
     now: i64,
-    spent_on_decree: u64,
 ) -> Verdict {
     let mut c = Checks(Vec::new());
     let Some(decree) = decree else {
@@ -326,7 +333,7 @@ pub async fn verify(
     };
     c.push("decree_registered", true, R::Unspecified);
 
-    offline(decree, p, cfg, ledger, now, spent_on_decree, &mut c);
+    offline(decree, p, cfg, view, now, &mut c);
     if let Some(r) = c.first_failure() {
         let failed: Vec<_> = c.0.iter().filter(|x| !x.passed).map(|x| x.name.clone()).collect();
         return reject(c, false, r, format!("symmetry failed: {}", failed.join(", ")));
@@ -356,55 +363,128 @@ pub async fn verify(
     }
 }
 
+impl VerifiedDecree {
+    /// Test-only constructor (crate-internal unit tests of the settler). Not compiled into the
+    /// library proper, so outside code still has no way to build a `VerifiedDecree`.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn for_test(
+        source: ChainKind, payer: Address, merchant: Address, amount_units: u64, payer_usdc: U256, payer_nonce: u64,
+    ) -> Self {
+        VerifiedDecree {
+            decree_id: [1u8; 16],
+            proposal_nonce: [2u8; 16],
+            chain_id: ARBITRUM_SEPOLIA_CHAIN_ID,
+            token: USDC_ARBITRUM_SEPOLIA,
+            payer,
+            merchant,
+            amount_units,
+            part: 1,
+            total_parts: 1,
+            attestation: OnChainAttestation {
+                source,
+                chain_id: ARBITRUM_SEPOLIA_CHAIN_ID,
+                token_code_len: 1,
+                decimals: USDC_DECIMALS,
+                payer_usdc,
+                payer_eth_wei: U256::from(10u64.pow(15)),
+                payer_nonce,
+                merchant_is_contract: false,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod split_tests {
-    use super::part_split_valid;
+    use super::{part_split_valid, plan_two_parts};
+    use crate::config::JanusConfig;
+    use crate::ledger::{LedgerView, PartRecord, PartStatus};
     use crate::parser::ParsedProposal;
     use crate::pb::ProofType;
 
-    fn prop(amount: u64, part: u32, total: u32) -> ParsedProposal {
+    fn prop(amount: u64, part: u32, total_parts: u32, total: u64) -> ParsedProposal {
         ParsedProposal {
             decree_id: [0u8; 16],
             merchant: alloy::primitives::Address::ZERO,
             amount_units: amount,
             chain_id: 421_614,
             token: alloy::primitives::Address::ZERO,
-            proof_type: ProofType::Hash,
+            proof_type: ProofType::TwoPart,
             sha256_commitment: [1u8; 32],
             proposal_nonce: [0u8; 16],
             deadline_unix: 0,
             part,
-            total_parts: total,
+            total_parts,
+            total_amount_units: total,
             reported: None,
             _sealed: (),
         }
     }
 
-    // FIX (C)
-    #[test]
-    fn single_part_always_ok() {
-        assert!(part_split_valid(&prop(1, 1, 1), 1000, 0));
+    fn cfg(require_two_part: bool) -> JanusConfig {
+        JanusConfig { first_part_bps: 1000, require_two_part, ..JanusConfig::default() }
+    }
+
+    fn with_part1(total: u64, amount: u64, status: PartStatus) -> LedgerView {
+        LedgerView {
+            parts: vec![PartRecord { part: 1, total_parts: 2, amount_units: amount, total_amount_units: total, status }],
+            ..LedgerView::default()
+        }
     }
 
     #[test]
-    fn part_one_must_match_bps() {
-        // total 80000, bps 1000 => first = 8000
-        assert!(part_split_valid(&prop(8000, 1, 2), 1000, 0));
-        assert!(!part_split_valid(&prop(8001, 1, 2), 1000, 0));
-        assert!(!part_split_valid(&prop(4000, 1, 2), 1000, 0));
+    fn plan_matches_imper_plan_parts() {
+        assert_eq!(plan_two_parts(80_000, 1000), Some((8_000, 72_000)));
+        assert_eq!(plan_two_parts(5, 1000), Some((1, 4))); // floor(0.5) = 0 -> clamped to 1, like IMPER
+        assert_eq!(plan_two_parts(1, 1000), None);
+        assert_eq!(plan_two_parts(100, 0), None);
     }
 
     #[test]
-    fn part_two_must_be_remainder_and_follow_part_one() {
-        // total 80000, part1 8000 => part2 = 72000
-        assert!(part_split_valid(&prop(72000, 2, 2), 1000, 8000));
-        assert!(!part_split_valid(&prop(72000, 2, 2), 1000, 0)); // no part 1 recorded
-        assert!(!part_split_valid(&prop(71999, 2, 2), 1000, 8000));
+    fn single_part_must_declare_its_own_total() {
+        let v = LedgerView::default();
+        assert!(part_split_valid(&prop(80_000, 1, 1, 80_000), &cfg(false), &v));
+        assert!(!part_split_valid(&prop(80_000, 1, 1, 0), &cfg(false), &v));
+        assert!(!part_split_valid(&prop(8_000, 1, 1, 80_000), &cfg(false), &v));
     }
 
     #[test]
-    fn tiny_amounts_round_within_one_unit() {
-        // 5 units total, bps 1000 => floor(0.5) = 0 -> first must be 1 (clamped by IMPER)
-        assert!(part_split_valid(&prop(1, 1, 2), 1000, 0));
+    fn require_two_part_blocks_single_part_bypass() {
+        let v = LedgerView::default();
+        assert!(!part_split_valid(&prop(80_000, 1, 1, 80_000), &cfg(true), &v), "full amount in one part");
+        assert!(part_split_valid(&prop(1, 1, 1, 1), &cfg(true), &v), "1 unit cannot be split");
+    }
+
+    #[test]
+    fn part_one_must_match_bps_of_declared_total() {
+        let v = LedgerView::default();
+        assert!(part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &v));
+        assert!(!part_split_valid(&prop(8_001, 1, 2, 80_000), &cfg(true), &v));
+        assert!(!part_split_valid(&prop(4_000, 1, 2, 80_000), &cfg(true), &v));
+        // skipping the 10% part: full amount sent as "part 1 of 2"
+        assert!(!part_split_valid(&prop(80_000, 1, 2, 80_000), &cfg(true), &v));
+        // a second part 1 for the same decree is refused
+        assert!(!part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Confirmed)));
+    }
+
+    #[test]
+    fn part_two_needs_confirmed_part_one_and_exact_remainder() {
+        let ok = with_part1(80_000, 8_000, PartStatus::Confirmed);
+        assert!(part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &ok));
+        // no part 1 on record: the "full amount as part 2" attack
+        assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
+        assert!(!part_split_valid(&prop(80_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
+        // part 1 only reserved or submitted, not confirmed
+        assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Reserved)));
+        assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Submitted)));
+        // off-by-one remainder
+        assert!(!part_split_valid(&prop(71_999, 2, 2, 80_000), &cfg(true), &ok));
+        // total changed between parts (inflating part 2)
+        assert!(!part_split_valid(&prop(90_000, 2, 2, 100_000), &cfg(true), &ok));
+        // part 2 already on record
+        let mut twice = ok.clone();
+        twice.parts.push(PartRecord { part: 2, total_parts: 2, amount_units: 72_000, total_amount_units: 80_000, status: PartStatus::Reserved });
+        assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &twice));
     }
 }

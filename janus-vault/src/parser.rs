@@ -75,6 +75,7 @@ pub static PROPOSAL_FIELDS: &[FieldSpec] = &[
     FieldSpec { num: 7, wire: LEN, nested: Some(PROOF_FIELDS) },
     f(8, LEN), f(9, VARINT), f(10, VARINT), f(11, VARINT),
     FieldSpec { num: 12, wire: LEN, nested: Some(REPORTED_FIELDS) },
+    f(13, VARINT),
 ];
 
 /// Message types that may arrive at JANUS. Each declares its exact wire schema.
@@ -214,8 +215,10 @@ pub struct ParsedProposal {
     pub deadline_unix: i64,
     pub part: u32,
     pub total_parts: u32,
+    /// Whole deal price across all parts (== amount_units for a single-part payment).
+    pub total_amount_units: u64,
     pub reported: Option<Reported>,
-    _sealed: (),
+    pub(crate) _sealed: (),
 }
 
 fn fixed<const N: usize>(field: &str, b: &[u8]) -> Result<[u8; N], Rejection> {
@@ -278,6 +281,7 @@ pub fn parse_proposal(bytes: &[u8]) -> Result<ParsedProposal, Rejection> {
         deadline_unix: p.deadline_unix,
         part: p.part,
         total_parts: p.total_parts,
+        total_amount_units: p.total_amount_units,
         reported: p.reported.map(|r| Reported { chain_id: r.chain_id, payer_usdc_units: r.payer_usdc_units, payer_nonce: r.payer_nonce }),
         _sealed: (),
     })

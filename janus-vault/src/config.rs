@@ -38,6 +38,10 @@ pub struct JanusConfig {
     pub receipt_timeout_secs: u64,
     /// Part 1 of a two-part payment, in basis points of the total (IMPER splits; JANUS re-checks).
     pub first_part_bps: u64,
+    /// When true, a payment large enough to split (>= 2 units) MUST arrive as two parts, so a
+    /// dishonest IMPER cannot skip the small first part by sending `total_parts = 1`. Set this to
+    /// match HERMES's `quality_floor.mode = "two_part"` (config/janus.toml does).
+    pub require_two_part: bool,
     /// SQLite file holding the ledger (nonces, per-decree spend, daily spend). Persisted.
     pub db_path: String,
 }
@@ -59,6 +63,7 @@ impl Default for JanusConfig {
             signer_key_env: "JANUS_SIGNER_PRIVATE_KEY".into(),
             receipt_timeout_secs: 60,
             first_part_bps: 1000,
+            require_two_part: false,
             db_path: "janus-ledger.sqlite".into(),
         }
     }

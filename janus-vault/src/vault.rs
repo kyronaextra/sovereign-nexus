@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 
 use crate::chain::ChainReader;
 use crate::config::JanusConfig;
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, PartStatus};
 use crate::parser::{self, ParsedDecree, Rejection};
 use crate::pb::{Payment, Receipt, RegisterDecreeResponse, RejectionReason as R, SettlementStatus};
 use crate::settlement::{SettleOutcome, Settler};
@@ -94,16 +94,33 @@ impl Vault {
         };
         let mut base = Receipt { decree_id: p.decree_id.to_vec(), chain_id: p.chain_id, ..base };
 
-        // Verify + reserve atomically under the lock (verification is serialized).
+        // Read ledger + verify + burn + reserve atomically under the lock (verification is serialized).
+        // Any ledger error fails CLOSED with LEDGER_UNAVAILABLE before anything can be signed.
+        let (id, nonce) = (hex16(&p.decree_id), hex16(&p.proposal_nonce));
         let verdict = {
             let mut guard = self.state.lock().await;
             let st = &mut *guard;
             let decree = st.decrees.get(&p.decree_id).cloned();
-            let spent = st.ledger.spent_on_intent(&hex16(&p.decree_id));
-            let v = symmetry::verify(decree.as_ref(), &p, &self.cfg, &mut st.ledger, self.chain.as_ref(), now, spent).await;
-            st.ledger.burn_nonce(&hex16(&p.proposal_nonce)); // always, even on rejection
+            let view = match st.ledger.snapshot(&id, &nonce, now) {
+                Ok(v) => v,
+                Err(e) => {
+                    // Still try to burn the nonce so it can never be replayed later.
+                    let _ = st.ledger.burn_nonce(&nonce, now);
+                    return Self::rejected(base, &Rejection::new(R::LedgerUnavailable, e.to_string()));
+                }
+            };
+            let v = symmetry::verify(decree.as_ref(), &p, &self.cfg, &view, self.chain.as_ref(), now).await;
+            // Always burn, even on rejection. If the burn cannot be made durable, nothing is sent.
+            if let Err(e) = st.ledger.burn_nonce(&nonce, now) {
+                base.symmetry = Some(v.result);
+                return Self::rejected(base, &Rejection::new(R::LedgerUnavailable, e.to_string()));
+            }
             if v.outcome.is_ok() {
-                st.ledger.reserve(&hex16(&p.decree_id), p.amount_units, now);
+                if let Err(e) = st.ledger.reserve(&id, p.part, p.total_parts, p.amount_units, p.total_amount_units, now) {
+                    base.symmetry = Some(v.result);
+                    // Dropping the VerifiedDecree here means it can never reach settle().
+                    return Self::rejected(base, &Rejection::new(R::LedgerUnavailable, e.to_string()));
+                }
             }
             v
         };
@@ -113,22 +130,40 @@ impl Vault {
             Err(r) => return Self::rejected(base, &r),
         };
 
-        let (id, amount, part) = (hex16(&verified.decree_id()), verified.amount_units(), verified.part());
+        let (amount, part) = (verified.amount_units(), verified.part());
         let outcome = self.settler.settle(verified).await;
+        let release = |ledger: &mut Ledger| {
+            if let Err(e) = ledger.release(&id, part, amount, now) {
+                // Fail closed: the reservation stays, so limits stay counted against it.
+                tracing::error!(decree = %id, part, "ledger release failed: {e}");
+            }
+        };
+        let mark = |ledger: &mut Ledger, s: PartStatus, h: &str| {
+            if let Err(e) = ledger.mark_part(&id, part, s, h) {
+                // Fail closed: part stays `reserved`, so a dependent part 2 is refused.
+                tracing::error!(decree = %id, part, "ledger mark_part failed: {e}");
+            }
+        };
         let (status, hash, msg) = match outcome {
             SettleOutcome::NotSent { reason, code } => {
-                self.state.lock().await.ledger.release(&id, amount, now);
+                release(&mut self.state.lock().await.ledger);
                 if let Some(c) = code {
                     base.reason = c as i32;
                 }
                 (SettlementStatus::NotSent, String::new(), format!("verified; not_sent: {reason}"))
             }
             SettleOutcome::Reverted { tx_hash } => {
-                self.state.lock().await.ledger.release(&id, amount, now);
+                release(&mut self.state.lock().await.ledger);
                 (SettlementStatus::NotSent, tx_hash, "not_sent: transaction reverted".into())
             }
-            SettleOutcome::Submitted { tx_hash } => (SettlementStatus::Submitted, tx_hash, "submitted; awaiting confirmation".into()),
-            SettleOutcome::Confirmed { tx_hash } => (SettlementStatus::Confirmed, tx_hash, "confirmed on chain".into()),
+            SettleOutcome::Submitted { tx_hash } => {
+                mark(&mut self.state.lock().await.ledger, PartStatus::Submitted, &tx_hash);
+                (SettlementStatus::Submitted, tx_hash, "submitted; awaiting confirmation".into())
+            }
+            SettleOutcome::Confirmed { tx_hash } => {
+                mark(&mut self.state.lock().await.ledger, PartStatus::Confirmed, &tx_hash);
+                (SettlementStatus::Confirmed, tx_hash, "confirmed on chain".into())
+            }
         };
         let sent = matches!(status, SettlementStatus::Submitted | SettlementStatus::Confirmed) && !hash.is_empty();
         base.status = if sent { status as i32 } else { SettlementStatus::NotSent as i32 };

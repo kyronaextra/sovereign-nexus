@@ -78,9 +78,8 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
     let chain = chain_from_args(args, &cfg)?;
     // Hard-wired: the check harness can never sign or broadcast.
     let settler: Arc<dyn Settler> = Arc::new(DisabledSettler { reason: "check harness is verify-only".into() });
-    // Hermetic ledger: a fresh temp DB per run so the harness never touches the server DB.
-    let db = std::env::temp_dir().join(format!("janus-check-{}-{}.sqlite", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-    let ledger = Ledger::open(&db.to_string_lossy())?;
+    // Hermetic ledger: in-memory, so the verify-only harness never touches the server's DB.
+    let ledger = Ledger::open_memory()?;
     let vault = Vault::new(cfg, chain.clone(), settler, system_clock(), ledger);
     let decree = std::fs::read(flag(args, "--decree").ok_or("--decree required")?)?;
     let reg = vault.register_decree_bytes(&decree).await;
@@ -94,7 +93,6 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
         "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message},
         "receipts": receipts,
     }))?);
-    let _ = std::fs::remove_file(&db);
     Ok(())
 }
 
@@ -127,8 +125,11 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     };
     let settler: Arc<dyn Settler> = if !cfg.settlement_enabled {
         Arc::new(DisabledSettler { reason: "settlement_enabled = false".into() })
+    } else if !chain.is_real() {
+        // Defense in depth: AlloySettler::settle also refuses any non-Real attestation (fix B),
+        // but serve never even builds a signer when its reader is a mock or unavailable.
+        Arc::new(DisabledSettler { reason: "no real RPC (mock/unavailable chain): settlement refused".into() })
     } else {
-        // (B) The mock guard now lives inside AlloySettler; no separate branch here.
         match AlloySettler::from_env(
             &cfg.rpc_url_env, &cfg.signer_key_env,
             Duration::from_secs(cfg.receipt_timeout_secs),
@@ -144,6 +145,9 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     };
     tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), db = %cfg.db_path, "JANUS starting on {}", cfg.listen_addr);
     let addr = cfg.listen_addr.parse()?;
+    if let Some(dir) = std::path::Path::new(&cfg.db_path).parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
     let ledger = Ledger::open(&cfg.db_path)?;
     let vault = Arc::new(Vault::new(cfg, chain, settler, system_clock(), ledger));
     tonic::transport::Server::builder()

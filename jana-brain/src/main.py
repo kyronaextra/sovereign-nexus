@@ -90,7 +90,7 @@ def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: 
 
 def summary(r: pb.Receipt) -> dict:
     status = pb.SettlementStatus.Name(r.status).removeprefix("SETTLEMENT_STATUS_").lower()
-    if status in ("confirmed", "submitted") and not r.tx_hash:
+    if status in ("confirmed", "submitted", "partial") and not r.tx_hash:
         status = "not_sent"  # never report a payment without a real tx hash
     return {
         "decree_id": r.decree_id.hex(), "status": status, "reason": pb.RejectionReason.Name(r.reason),

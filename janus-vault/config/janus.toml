@@ -29,3 +29,13 @@ rpc_url_env    = "ARB_SEPOLIA_RPC_URL"
 signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
 
 receipt_timeout_secs = 60
+
+# Two-part Quality Floor, re-checked by JANUS (must match HERMES quality_floor.first_part_bps).
+# Part 1 = max(1, total * first_part_bps / 10000); part 2 = the rest, only after part 1 CONFIRMED.
+first_part_bps = 1000
+# HERMES runs mode "two_part", so a splittable payment arriving as one part is refused.
+require_two_part = true
+
+# Durable SQLite ledger (burned nonces, per-decree and daily spend, part records).
+# Survives restarts. Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
+db_path = "data/janus-ledger.sqlite"

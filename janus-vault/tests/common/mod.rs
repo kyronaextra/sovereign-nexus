@@ -56,7 +56,35 @@ pub fn proposal(amount: u64, nonce: u8) -> SettlementProposal {
         part: 1,
         total_parts: 1,
         reported: None,
+        total_amount_units: amount,
     }
+}
+
+/// One part of a two-part payment of `total` (proof type TWO_PART).
+pub fn two_part(amount: u64, part: u32, total: u64, nonce: u8) -> SettlementProposal {
+    SettlementProposal {
+        part,
+        total_parts: 2,
+        total_amount_units: total,
+        proof: Some(ProofRequirement { r#type: 2, sha256_commitment: vec![0xab; 32] }),
+        ..proposal(amount, nonce)
+    }
+}
+
+/// A file-backed ledger path in the OS temp dir, unique per call (for restart tests).
+pub fn temp_db(tag: &str) -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    std::env::temp_dir().join(format!("janus-it-{tag}-{}-{nanos}.sqlite", std::process::id())).to_string_lossy().into_owned()
+}
+
+pub fn remove_db(path: &str) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+}
+
+pub fn vault_with_ledger(chain: Arc<dyn ChainReader>, s: Arc<MockSettler>, c: JanusConfig, ledger: Ledger) -> Vault {
+    Vault::new(c, chain, s, Arc::new(|| NOW), ledger)
 }
 
 pub fn honest_report() -> Option<ReportedChainState> {

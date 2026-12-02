@@ -122,3 +122,11 @@ def test_submit_registers_with_janus_first_and_never_reports_unhashed_payment(ac
         assert i.seen == [d.decree_id] and out["status"] == "not_sent"  # CONFIRMED without hash != sent
     else:
         assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_CANONICAL_USDC"
+
+
+def test_partial_receipt_is_reported_and_never_without_hash():
+    # Round 1 (fix A): IMPER reports PARTIAL when part 1 confirmed and part 2 did not go out.
+    r = pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL, tx_hash="0xabc", amount_units=8000)
+    s = main.summary(r)
+    assert s["status"] == "partial" and s["amount_units"] == 8000 and s["tx_hash"] == "0xabc"
+    assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL))["status"] == "not_sent"

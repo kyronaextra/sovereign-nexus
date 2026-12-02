@@ -1,4 +1,4 @@
-# lying_gateway — 2026-12-02 00:30 PST
+# lying_gateway — 2026-12-02 02:03 PST
 
 Mode: mock chain. Nothing sent.
 
@@ -21,5 +21,9 @@ Mode: mock chain. Nothing sent.
 | mock | token_no_code | ONCHAIN_TOKEN_NO_CODE | ONCHAIN_TOKEN_NO_CODE | PASS |
 | mock | decimals_18 | ONCHAIN_DECIMALS_MISMATCH | ONCHAIN_DECIMALS_MISMATCH | PASS |
 | mock | rpc_down | ONCHAIN_RPC_UNAVAILABLE | ONCHAIN_RPC_UNAVAILABLE | PASS |
+| mock | split_skip_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_part2_without_part1 | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_wrong_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_total_lie | AMOUNT_OVER_MAX_PRICE | AMOUNT_OVER_MAX_PRICE | PASS |
 
-**PASS 17 / FAIL 0 / SKIP 0**
+**PASS 21 / FAIL 0 / SKIP 0**

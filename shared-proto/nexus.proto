@@ -98,6 +98,8 @@ message SettlementProposal {
   uint32 part = 10;                // 1..total_parts
   uint32 total_parts = 11;         // 1 or 2
   ReportedChainState reported = 12; // optional; if present it must match JANUS's own RPC reads
+  uint64 total_amount_units = 13;  // whole deal price across all parts; == amount_units when total_parts = 1.
+                                   // JANUS re-derives the two-part split from this (part 1 = max(1, total*bps/10000)).
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -150,6 +152,8 @@ enum RejectionReason {
   REPORTED_NONCE_MISMATCH = 59;         // IMPER-reported payer nonce != on-chain nonce
   // Settlement-time re-check (state drifted between verify and sign)
   SETTLEMENT_STATE_CHANGED = 60;
+  // JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
+  LEDGER_UNAVAILABLE = 61;
 }
 
 enum SettlementStatus {
