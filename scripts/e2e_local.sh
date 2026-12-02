@@ -10,14 +10,15 @@ export USDC_CONTRACT_ADDRESS="0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 export JANA_PAYER_ADDRESS="0x00000000000000000000000000000000000000aa"   # public test address, mock chain only
 unset JANUS_SIGNER_PRIVATE_KEY ARB_SEPOLIA_RPC_URL || true
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; }
+DB_DIR="$(mktemp -d)"   # throwaway ledger: the smoke test never touches a real JANUS DB
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$DB_DIR"; }
 trap cleanup EXIT
 
 (cd "$ROOT/janus-vault" && cargo build -q)
 (cd "$ROOT/imper-command" && go build -o "$BIN/imper" ./cmd && go build -o "$BIN/mockseller" ./cmd/mockseller)
 
 (cd "$ROOT/janus-vault" && JANUS_MOCK_CHAIN="$ROOT/test-suite/fixtures/mock_chain_local.json" \
-  JANUS_LISTEN_ADDR=127.0.0.1:55052 JANUS_SETTLEMENT_ENABLED=false RUST_LOG=warn ./target/debug/janus-vault serve) & pids+=($!)
+  JANUS_LISTEN_ADDR=127.0.0.1:55052 JANUS_SETTLEMENT_ENABLED=false JANUS_DB_PATH="$DB_DIR/janus-ledger.sqlite" RUST_LOG=warn ./target/debug/janus-vault serve) & pids+=($!)
 MOCK_SELLER_ADDR=127.0.0.1:58402 "$BIN/mockseller" & pids+=($!)
 (cd "$ROOT/imper-command" && "$BIN/imper" -config config/hermes.local.json) & pids+=($!)
 sleep 2
