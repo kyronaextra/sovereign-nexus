@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,16 +29,24 @@ type fakeVault struct {
 	mu        sync.Mutex
 	status    pb.SettlementStatus
 	proposals []*pb.SettlementProposal
+	// failOnPart, when > 0, makes the Nth VerifyAndSettle call return an error instead of a receipt.
+	failOnPart int
 }
 
 func (f *fakeVault) VerifyAndSettle(_ context.Context, p *pb.SettlementProposal) (*pb.Receipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.proposals = append(f.proposals, p)
+	if f.failOnPart > 0 && len(f.proposals) == f.failOnPart {
+		return nil, errors.New("janus down")
+	}
 	r := &pb.Receipt{DecreeId: p.DecreeId, Status: f.status, Symmetry: &pb.SymmetryResult{Ok: true}}
 	if f.status == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED {
 		r.TxHash = fmt.Sprintf("0xfake%02d", len(f.proposals))
 		r.AmountUnits = p.AmountUnits
+	}
+	if f.status == pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED {
+		r.TxHash = fmt.Sprintf("0xrev%02d", len(f.proposals)) // mined, failed: hash but no amount
 	}
 	return r, nil
 }
@@ -89,7 +97,8 @@ func TestTwoPartHappyPath(t *testing.T) {
 	wantTo, _ := HexBytes(payTo, 20)
 	if string(p.MerchantAddress) != string(wantTo) || p.ChainId != 421614 || len(p.ProposalNonce) != 16 ||
 		string(p.ProposalNonce) == string(v.proposals[1].ProposalNonce) || p.Version != 1 ||
-		p.Proof.Type != pb.ProofType_PROOF_TYPE_TWO_PART || len(p.Proof.Sha256Commitment) != 32 {
+		p.Proof.Type != pb.ProofType_PROOF_TYPE_TWO_PART || len(p.Proof.Sha256Commitment) != 32 ||
+		p.TotalAmountUnits != 80000 {
 		t.Fatalf("bad proposal %+v", p)
 	}
 	if string(r.Data) != `{"speed":41}` {
@@ -224,5 +233,152 @@ func TestRejectsExpiredIntent(t *testing.T) {
 	r, _ := newEngine(confirmed()).SubmitDecree(context.Background(), i)
 	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_REJECTED {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// FIX (A): a gRPC error on part 2 must not erase the confirmed part 1. The receipt must be PARTIAL,
+// carry part 1's tx hash and amount, and list part 1 as CONFIRMED in Payments.
+func TestGrpcErrorAfterPartOneReportsPartial(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	v := confirmed()
+	v.failOnPart = 2
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL {
+		t.Fatalf("want PARTIAL, got %v (%+v)", r.Status, r)
+	}
+	if r.TxHash != "0xfake01" || r.AmountUnits != 8000 {
+		t.Fatalf("confirmed part 1 must survive: hash=%q amount=%d", r.TxHash, r.AmountUnits)
+	}
+	if len(r.Payments) != 1 || r.Payments[0].Status != pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED {
+		t.Fatalf("payments: %+v", r.Payments)
+	}
+	if !strings.Contains(r.Message, "JANUS unavailable on part 2") {
+		t.Fatalf("message: %s", r.Message)
+	}
+}
+
+// FIX (A): a *rejection* on part 2 (not an error) must also keep the part-1 hash and report PARTIAL.
+func TestPartTwoRejectedKeepsPartOneHash(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	// First call confirms, second call rejects.
+	seq := &seqVault{first: confirmed(), second: &fakeVault{status: pb.SettlementStatus_SETTLEMENT_STATUS_REJECTED}}
+	r, _ := newEngine(seq, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.TxHash != "0xfake01" || r.AmountUnits != 8000 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// seqVault returns first on call 1 and second on call 2.
+type seqVault struct {
+	first, second Vault
+	n             int
+	mu            sync.Mutex
+}
+
+func (s *seqVault) VerifyAndSettle(ctx context.Context, p *pb.SettlementProposal) (*pb.Receipt, error) {
+	s.mu.Lock()
+	s.n++
+	n := s.n
+	s.mu.Unlock()
+	if n == 1 {
+		return s.first.VerifyAndSettle(ctx, p)
+	}
+	return s.second.VerifyAndSettle(ctx, p)
+}
+
+// FIX (A): part 1 confirmed, seller's proof is wrong -> part 2 withheld and the receipt is PARTIAL
+// (not CONFIRMED), carrying part 1's hash and amount.
+func TestWrongHashAfterPartOneReportsPartial(t *testing.T) {
+	_, srv := seller(func(s *mockseller.Seller) { s.WrongHash = true })
+	defer srv.Close()
+	r, _ := newEngine(confirmed(), srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.TxHash != "0xfake01" || r.AmountUnits != 8000 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// FIX (A): part 1 confirmed, seller unreachable for delivery -> PARTIAL, part 2 never proposed.
+func TestSellerGoneAfterPartOneReportsPartial(t *testing.T) {
+	_, srv := seller(nil)
+	v := &closingVault{inner: confirmed(), close: srv.Close}
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.AmountUnits != 8000 || len(v.inner.proposals) != 1 {
+		t.Fatalf("proposals=%d receipt=%+v", len(v.inner.proposals), r)
+	}
+	if !strings.Contains(r.Message, "withheld") {
+		t.Fatalf("message: %s", r.Message)
+	}
+}
+
+// FIX (A): a gRPC error on part 1 (nothing confirmed) stays NOT_SENT, never PARTIAL.
+func TestGrpcErrorOnPartOneStaysNotSent(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	v := confirmed()
+	v.failOnPart = 1
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_NOT_SENT || r.AmountUnits != 0 || r.TxHash != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// FIX (C) wiring: every proposal declares the whole deal price so JANUS can re-derive the split.
+func TestProposalsCarryTotalAmount(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	v := confirmed()
+	_, _ = newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	for _, p := range v.proposals {
+		if p.TotalAmountUnits != 80000 || p.TotalParts != 2 {
+			t.Fatalf("proposal %d: total=%d parts=%d", p.Part, p.TotalAmountUnits, p.TotalParts)
+		}
+	}
+}
+
+// closingVault confirms like inner, then shuts the seller down before IMPER fetches the data.
+type closingVault struct {
+	inner *fakeVault
+	close func()
+	once  sync.Once
+}
+
+func (c *closingVault) VerifyAndSettle(ctx context.Context, p *pb.SettlementProposal) (*pb.Receipt, error) {
+	r, err := c.inner.VerifyAndSettle(ctx, p)
+	c.once.Do(c.close)
+	return r, err
+}
+
+// Round 2 (fix 3): a reverted part 1 keeps its hash, reports REVERTED with amount 0, and IMPER stops:
+// part 2 is never proposed and the seller never gets the reverted hash as "proof of payment".
+func TestRevertedPartOneKeepsHashAndStops(t *testing.T) {
+	s, srv := seller(nil)
+	defer srv.Close()
+	v := &fakeVault{status: pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED}
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED || r.TxHash != "0xrev01" || r.AmountUnits != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if len(r.Payments) != 1 || r.Payments[0].Status != pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED {
+		t.Fatalf("payments: %+v", r.Payments)
+	}
+	if len(v.proposals) != 1 || s.PaymentCount() != 0 {
+		t.Fatalf("proposals=%d seller payments=%d: a revert must stop the deal", len(v.proposals), s.PaymentCount())
+	}
+}
+
+// Round 2 (fix 3): part 1 confirmed, part 2 reverted -> PARTIAL; the receipt keeps part 1's hash and
+// amount (the revert adds nothing), and Payments lists the reverted part 2 with its own hash.
+func TestRevertedPartTwoAfterConfirmedPartOneIsPartial(t *testing.T) {
+	_, srv := seller(nil)
+	defer srv.Close()
+	seq := &seqVault{first: confirmed(), second: &fakeVault{status: pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED}}
+	r, _ := newEngine(seq, srv.URL).SubmitDecree(context.Background(), intent())
+	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL || r.TxHash != "0xfake01" || r.AmountUnits != 8000 {
+		t.Fatalf("%+v", r)
+	}
+	if len(r.Payments) != 2 || r.Payments[1].Status != pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED || r.Payments[1].TxHash != "0xrev01" {
+		t.Fatalf("payments: %+v", r.Payments)
 	}
 }

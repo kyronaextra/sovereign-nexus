@@ -14,6 +14,9 @@ services:
     env_file: .env
     environment:
       JANUS_LISTEN_ADDR: 0.0.0.0:50052
+      # Plaintext on the private compose network only (the host port below is loopback-bound).
+      # Outside compose, configure tls_cert_path/tls_key_path/tls_client_ca_path instead.
+      JANUS_ALLOW_INSECURE_LISTEN: "true"
       RUST_LOG: info
     ports: ["127.0.0.1:50052:50052"]
 
@@ -32,6 +35,8 @@ services:
     environment:
       HERMES_LISTEN_ADDR: 0.0.0.0:50051
       JANUS_ADDR: janus:50052
+      # Plaintext to JANUS on the private compose network only (set tls.* in hermes.json otherwise).
+      HERMES_ALLOW_INSECURE: "true"
     depends_on: [janus, mockseller]
     ports: ["127.0.0.1:50051:50051"]
 
@@ -41,5 +46,7 @@ services:
     environment:
       IMPER_ADDR: imper:50051
       JANUS_ADDR: janus:50052
+      # Plaintext on the private compose network only (set NEXUS_CA_CERT etc. otherwise).
+      NEXUS_ALLOW_INSECURE: "true"
     depends_on: [imper, janus]
     profiles: ["cli"]

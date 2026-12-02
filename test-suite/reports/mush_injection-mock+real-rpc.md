@@ -1,4 +1,4 @@
-# mush_injection — 2026-12-02 00:28 PST
+# mush_injection — 2026-12-02 03:01 PST
 
 Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 

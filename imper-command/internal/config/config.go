@@ -49,6 +49,21 @@ type Mush struct {
 	DropEmpty   bool `json:"drop_empty"`
 }
 
+// TLS holds PEM file PATHS (never inline material) for TLS between tiers (round 3). All optional.
+//
+// Client side (IMPER -> JANUS): ca_cert_path turns TLS on and is the CA JANUS's cert must chain to;
+// client_cert_path + client_key_path (both or neither) are presented for mutual TLS.
+// Server side (JANA -> IMPER): server_cert_path + server_key_path (both or neither) turn TLS on for
+// the IMPER listener; with client_ca_path set as well, every caller MUST present a cert from it.
+type TLS struct {
+	CACertPath     string `json:"ca_cert_path"`
+	ClientCertPath string `json:"client_cert_path"`
+	ClientKeyPath  string `json:"client_key_path"`
+	ServerCertPath string `json:"server_cert_path"`
+	ServerKeyPath  string `json:"server_key_path"`
+	ClientCAPath   string `json:"client_ca_path"`
+}
+
 type Config struct {
 	ListenAddr      string     `json:"listen_addr"`
 	JanusAddr       string     `json:"janus_addr"`
@@ -56,6 +71,11 @@ type Config struct {
 	Sellers         []Seller   `json:"sellers"`
 	Directives      Directives `json:"directives"`
 	Mush            Mush       `json:"mush"`
+	// RPCURLEnv optionally NAMES an env var holding a read-only RPC URL (round 3). When set, IMPER
+	// fills ReportedChainState for every part so JANUS's Lying-Gateway comparison runs on real
+	// traffic. The value is read at call time and never logged; IMPER still never signs or sends.
+	RPCURLEnv string `json:"rpc_url_env"`
+	TLS       TLS    `json:"tls"`
 }
 
 const DefaultPrivacyLine = "I do not provide identity; I provide payment proofs. Proceed with the x402 protocol or disconnect."
@@ -100,6 +120,19 @@ func (c Config) Validate() error {
 	}
 	if c.ProposalTTLSecs <= 0 {
 		return fmt.Errorf("proposal_ttl_secs must be > 0")
+	}
+	t := c.TLS
+	if (t.ClientCertPath == "") != (t.ClientKeyPath == "") {
+		return fmt.Errorf("tls.client_cert_path and tls.client_key_path must be set together")
+	}
+	if t.ClientCertPath != "" && t.CACertPath == "" {
+		return fmt.Errorf("tls.client_cert_path needs tls.ca_cert_path (a client cert over plaintext is meaningless)")
+	}
+	if (t.ServerCertPath == "") != (t.ServerKeyPath == "") {
+		return fmt.Errorf("tls.server_cert_path and tls.server_key_path must be set together")
+	}
+	if t.ClientCAPath != "" && t.ServerCertPath == "" {
+		return fmt.Errorf("tls.client_ca_path needs tls.server_cert_path/server_key_path")
 	}
 	return nil
 }

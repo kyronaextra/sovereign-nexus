@@ -104,18 +104,34 @@ ARB_SEPOLIA_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc ./test-suite/symmetry
 ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, USDC code size, decimals
 ```
 
-## Test results (2026-12-02, build box)
+## Test results (2026-12-02, build box, after Venice round 3)
 
 | Suite | Result |
 |---|---|
-| JANUS `cargo test` | **39 passed** (25 symmetry/on-chain, 10 parser, 2 ledger, 2 compile_fail doctests) |
-| IMPER/HERMES `go test ./...` | **25 passed** |
-| JANA `pytest` | **10 passed** |
-| `lying_gateway_test.sh` (mock chain) | **17/17 PASS** |
-| `mush_injection_test.sh` (mock chain) | **16/16 PASS** |
-| `ghost_balance_test.sh` (mock chain) | **9/9 PASS** |
-| Same scripts, real Arbitrum Sepolia, read-only | lying 13 PASS + 4 SKIP (mock-only states), mush 16 PASS, ghost 4 PASS + 5 SKIP |
+| JANUS `cargo test` | **138 passed** (55 lib unit, 10 parser, 50 symmetry/vault, 14 round-3, 2 harness flows, 2 mTLS, 5 compile_fail doctests) |
+| JANUS `cargo fmt --check`, `cargo clippy --all-targets -D warnings` | clean |
+| IMPER/HERMES `gofmt`, `go vet`, `go test ./...` | **43 passed** |
+| JANA `pytest` | **15 passed** |
+| `lying_gateway_test.sh` / `mush_injection_test.sh` / `ghost_balance_test.sh` (mock) | **21/21**, **16/16**, **9/9** |
+| Same scripts, real Arbitrum Sepolia, read-only | **38 + 4 skip**, **32**, **13 + 5 skip**, 0 fail (skips need a state only the mock can fake) |
+| `janus-vault probe` (read-only) | chain 421614, USDC code 1798 bytes, decimals 6, tip readable, all endpoints agree |
 | `scripts/e2e_local.sh` | JANA→IMPER→mock seller→JANUS: `not_sent`, `symmetry_ok: true`, `onchain_checked: true`; Mush over gRPC refused (`PARSE_UNKNOWN_FIELD`) |
+
+## Round 1 hardening (Venice review fixes)
+
+- **Partial settlement (A):** if part 1 confirmed and part 2 then fails (JANUS unreachable, rejected, seller does not deliver, wrong proof), IMPER reports `SETTLEMENT_STATUS_PARTIAL` with part 1's hash and amount, never `not_sent`.
+- **Real-chain guard (B):** `AlloySettler::settle` refuses any attestation whose source is not a real RPC. No override. `serve` keeps its own outer guard too.
+- **Two-part split (C):** proposals carry `total_amount_units`. JANUS re-derives `part1 = max(1, total*first_part_bps/10000)` itself, requires part 2 = the exact remainder, and only after part 1 is **confirmed** in its ledger. Each part can be paid once per decree. With `require_two_part = true` (shipped `janus.toml`) a splittable payment cannot arrive as a single part.
+- **Pre-sign re-read (D):** right before signing, JANUS re-reads chain id, payer USDC balance and payer nonce. Drift => `SETTLEMENT_STATE_CHANGED`; RPC error => `ONCHAIN_RPC_UNAVAILABLE`. Nothing signed.
+- **Durable ledger (E):** SQLite (`db_path`, `JANUS_DB_PATH`), `synchronous = FULL`. Burned nonces, per-decree spend, daily spend and part records survive restarts. Any ledger read/write error => `LEDGER_UNAVAILABLE`, nothing signed.
+
+## Round 3 (Venice review fixes, re-implemented on the round-2 base)
+
+- Receipts count only at `confirmations` depth (default 3); confirmed parts inside `reorg_window_blocks` are re-checked and go back to `submitted` on a reorg.
+- Signed bytes are stored and re-broadcast unchanged when no receipt appears; stuck-tx cancel is a manual procedure (`docs/OPERATIONS.md`), not a subcommand. `janus-vault ledger-report` is read-only.
+- The global vault lock is no longer held across RPC: different payers' on-chain checks overlap; ledger checks are re-run on a fresh snapshot right before burn + reserve.
+- Gas: max of every endpoint's estimate and price, then the caps (one endpoint above a cap stops the send).
+- Optional TLS/mTLS on every hop; JANUS refuses plaintext on a non-loopback listen address without an explicit opt-in.
 
 ## Docker
 
@@ -124,11 +140,11 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 ## Still stubs / not built
 
 - JANA intent classifier is keywords; SovereignL rules are a pass-through hook.
-- IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash, no TLS between tiers, IMPER does not yet send `ReportedChainState`.
+- IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash. TLS/mTLS between tiers and the optional `ReportedChainState` reader exist (round 3, `docs/OPERATIONS.md`) but are off in the shipped configs.
 - Venice.ai ZK routing: interface only (`routing.go`), returns `ErrZKRoutingNotImplemented`.
 - zk-STARKs, zkVM proof of JANUS, zkTLS: not started (`docs/ZK-ROADMAP.md`).
-- JANUS ledger (nonces, spend limits) is in memory.
-- `AlloySettler` (the code that would sign and send) has never run.
+- JANUS reloads persisted decrees on startup (round 3); the spend ledger is durable SQLite.
+- `AlloySettler` (the code that would sign and send) has never run against a real chain (only against local fake JSON-RPC endpoints). The first real run is the supervised testnet send in `docs/OPERATIONS.md`.
 - `lumina.proto` SL-X glyph state machine is a placeholder.
 
 ## Open questions

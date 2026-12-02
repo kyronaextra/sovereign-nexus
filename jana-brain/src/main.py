@@ -4,6 +4,10 @@ Kept minimal on purpose (Kyleigh's priority: shared-proto + JANUS first). The cl
 keyword STUB; SovereignL's real rules are TODO.
 
     python src/main.py "buy traffic data under 0.10 USDC" [--dry-run]
+
+Transport (round 3): set NEXUS_CA_CERT (and, for mutual TLS, NEXUS_CLIENT_CERT + NEXUS_CLIENT_KEY)
+to PEM file paths to dial JANUS and IMPER over TLS. Without a CA, plaintext is allowed only to a
+loopback address unless NEXUS_ALLOW_INSECURE=true (a private network such as docker-compose).
 """
 from __future__ import annotations
 
@@ -75,13 +79,57 @@ class IntentClassifier:
         return self.sovereign_l(query, Classification(intent_class=ic, asset=asset, max_price_usdc=price, priority=prio))
 
 
-def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: float = 30.0) -> pb.Receipt:
-    """Register the decree with JANUS directly, then hand it to IMPER. Local/dev transport (no TLS)."""
+def _is_loopback(addr: str) -> bool:
+    host = addr.rsplit(":", 1)[0].strip("[]") if ":" in addr else addr
+    if host == "localhost":
+        return True
+    import ipaddress
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def channel(addr: str, env=None):
+    """gRPC channel to JANUS or IMPER. TLS from env PEM paths; every misconfiguration raises
+    (never a silent fall-back to plaintext)."""
     import grpc
+
+    env = os.environ if env is None else env
+    ca, cert, key = env.get("NEXUS_CA_CERT", ""), env.get("NEXUS_CLIENT_CERT", ""), env.get("NEXUS_CLIENT_KEY", "")
+    if bool(cert) != bool(key):
+        raise ValueError("NEXUS_CLIENT_CERT and NEXUS_CLIENT_KEY must be set together")
+    if not ca:
+        if cert:
+            raise ValueError("NEXUS_CLIENT_CERT needs NEXUS_CA_CERT")
+        if not _is_loopback(addr) and env.get("NEXUS_ALLOW_INSECURE", "") != "true":
+            raise ValueError(f"plaintext to non-loopback {addr}: set NEXUS_CA_CERT (or NEXUS_ALLOW_INSECURE=true on a private network)")
+        return grpc.insecure_channel(addr)
+
+    def read(p: str) -> bytes:
+        with open(p, "rb") as f:
+            return f.read()
+
+    root = read(ca)
+    if b"-----BEGIN CERTIFICATE-----" not in root:
+        raise ValueError("NEXUS_CA_CERT holds no PEM certificate")
+    creds = grpc.ssl_channel_credentials(root_certificates=root, private_key=read(key) if key else None,
+                                         certificate_chain=read(cert) if cert else None)
+    return grpc.secure_channel(addr, creds)
+
+
+# SubmitDecree covers up to two settlements, each waiting for a receipt at confirmation depth
+# (JANUS receipt_timeout_secs, default 60 s). A shorter client deadline would not stop a payment
+# (JANUS finishes it regardless), it would only hide the outcome, so the default is generous.
+SUBMIT_TIMEOUT_SECS = 300.0
+
+
+def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: float = SUBMIT_TIMEOUT_SECS) -> pb.Receipt:
+    """Register the decree with JANUS directly, then hand it to IMPER (TLS per `channel`)."""
     import nexus_pb2_grpc as pbg
 
-    with grpc.insecure_channel(janus_addr) as jc, grpc.insecure_channel(imper_addr) as ic:
-        reg = pbg.JanusStub(jc).RegisterDecree(decree, timeout=timeout)
+    with channel(janus_addr) as jc, channel(imper_addr) as ic:
+        reg = pbg.JanusStub(jc).RegisterDecree(decree, timeout=min(timeout, 30.0))
         if not reg.accepted:
             return pb.Receipt(decree_id=decree.decree_id, status=pb.SETTLEMENT_STATUS_REJECTED, reason=reg.reason,
                               message=f"JANUS refused decree: {reg.message}", chain_id=decree.chain_id)
@@ -90,8 +138,10 @@ def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: 
 
 def summary(r: pb.Receipt) -> dict:
     status = pb.SettlementStatus.Name(r.status).removeprefix("SETTLEMENT_STATUS_").lower()
-    if status in ("confirmed", "submitted") and not r.tx_hash:
-        status = "not_sent"  # never report a payment without a real tx hash
+    # Never report a payment (or a revert) without a real tx hash. A reverted part keeps its hash
+    # and is labelled `reverted`: a real tx was mined, but nothing moved.
+    if status in ("confirmed", "submitted", "partial", "reverted") and not r.tx_hash:
+        status = "not_sent"
     return {
         "decree_id": r.decree_id.hex(), "status": status, "reason": pb.RejectionReason.Name(r.reason),
         "tx_hash": r.tx_hash or None, "amount_units": r.amount_units, "seller_id": r.seller_id,
@@ -107,6 +157,7 @@ def main(argv=None) -> int:
     ap.add_argument("--imper", default=os.environ.get("IMPER_ADDR", os.environ.get("HERMES_ADDR", "127.0.0.1:50051")))
     ap.add_argument("--janus", default=os.environ.get("JANUS_ADDR", "127.0.0.1:50052"))
     ap.add_argument("--dry-run", action="store_true", help="classify and print the decree only")
+    ap.add_argument("--timeout", type=float, default=SUBMIT_TIMEOUT_SECS, help="seconds to wait for the receipt")
     a = ap.parse_args(argv)
     c = IntentClassifier().classify(a.query)
     try:
@@ -117,7 +168,17 @@ def main(argv=None) -> int:
     if a.dry_run:
         print(json.dumps({"w4roman_hex": w4.to_binary(decree).hex(), "bytes": len(w4.to_binary(decree))}))
         return 0
-    print(json.dumps(summary(submit(decree, a.imper, a.janus)), indent=2))
+    import grpc
+
+    try:
+        r = submit(decree, a.imper, a.janus, timeout=a.timeout)
+    except grpc.RpcError as e:
+        # Never report "not sent" when the outcome is unknown: a settlement may still complete.
+        print(json.dumps({"decree_id": decree.decree_id.hex(), "status": "unknown", "error": e.code().name,
+                          "message": "no receipt received; a payment may still complete. Check `janus-vault ledger-report`."},
+                         indent=2))
+        return 3
+    print(json.dumps(summary(r), indent=2))
     return 0
 
 

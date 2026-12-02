@@ -60,12 +60,12 @@ stress tests and Kyleigh approves mainnet.
 - Only Arbitrum and the canonical Circle USDC contract (constant, not config).
 - `settlement_enabled = false` and `allow_mainnet = false` by default; settlement refused on mock/unavailable chains.
 - A payment counts as sent only with a real tx hash; `confirmed` only after a successful receipt. No hash → `not_sent`.
-- Per-tx and daily limits enforced in JANUS (in-memory ledger for now).
+- Per-tx and daily limits enforced in JANUS (durable SQLite ledger: nonces, per-decree and daily spend, two-part records).
 - Settlement library: **alloy** (fulfils the brief's "ethers-rs"; ethers-rs is deprecated).
 
 ## 7. Stress tests (brief §4 KPIs)
 
-`test-suite/symmetry-tests/`: `lying_gateway_test.sh` (17 cases), `mush_injection_test.sh` (16), `ghost_balance_test.sh` (9). Mock chain by default; with `ARB_SEPOLIA_RPC_URL` set they also run read-only against real Arbitrum Sepolia. The harness cannot sign or send. Report template: `test-suite/test_report_template.md`.
+`test-suite/symmetry-tests/`: `lying_gateway_test.sh` (21 cases), `mush_injection_test.sh` (16), `ghost_balance_test.sh` (9). Mock chain by default; with `ARB_SEPOLIA_RPC_URL` set they also run read-only against real Arbitrum Sepolia. The harness cannot sign or send. Report template: `test-suite/test_report_template.md`.
 
 ## 8. ZK (brief §3.2) — not started
 

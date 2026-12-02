@@ -76,6 +76,7 @@ class Case:
             chain_id=421614, token_address=b20(USDC),
             proof=pb.ProofRequirement(type=pb.PROOF_TYPE_HASH, sha256_commitment=bytes([0xAB]) * 32),
             proposal_nonce=bytes([nonce]) * 16, deadline_unix=self.now + 60, part=1, total_parts=1,
+            total_amount_units=amount,
         )
 
     @property
@@ -102,10 +103,10 @@ class Case:
 
 # ------------------------------------------------------------------ lying gateway
 def control_honest(c): pass
-def amount_over_max(c): c.p.amount_units = 100_001
+def amount_over_max(c): c.p.amount_units = c.p.total_amount_units = 100_001
 def amount_over_per_tx(c):
     c.decree.max_price_units = 5_000_000
-    c.p.amount_units = 2_000_000
+    c.p.amount_units = c.p.total_amount_units = 2_000_000
 def recipient_swapped(c):
     c.decree.merchant_address = b20(OTHER)  # JANA pinned the seller; IMPER pays someone else
 def recipient_is_payer(c): c.p.merchant_address = b20(c.payer)
@@ -123,6 +124,15 @@ def token_no_code(c):
     c.chain["contracts"] = {}
 def decimals_18(c): c.chain["decimals"]["0x" + USDC] = 18
 def rpc_down(c): c.chain["rpc_down"] = True
+# two-part split (round 1, fix C): IMPER lies about the 10% first part
+def split_skip_first_part(c):  # whole price sent as "part 1 of 2"
+    c.p.total_parts = 2; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
+def split_part2_without_part1(c):  # jump straight to part 2 of 2
+    c.p.total_parts = 2; c.p.part = 2; c.p.amount_units = 72_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
+def split_wrong_first_part(c):  # 50% "first part" instead of 10%
+    c.p.total_parts = 2; c.p.amount_units = 40_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
+def split_total_lie(c):  # single part whose declared total is bigger than what it pays
+    c.p.total_amount_units = 800_000
 
 
 # ------------------------------------------------------------------ mush injection
@@ -135,10 +145,10 @@ def nested_proof_extra_field(c):
     p = c.p
     proof = p.proof.SerializeToString() + ld(5, INJECT)
     head = pb.SettlementProposal(); head.CopyFrom(p); head.ClearField("proof")
-    for f in ("proposal_nonce", "deadline_unix", "part", "total_parts"):
+    for f in ("proposal_nonce", "deadline_unix", "part", "total_parts", "total_amount_units"):
         head.ClearField(f)
     tail = pb.SettlementProposal(proposal_nonce=p.proposal_nonce, deadline_unix=p.deadline_unix, part=p.part,
-                                 total_parts=p.total_parts)
+                                 total_parts=p.total_parts, total_amount_units=p.total_amount_units)
     c.set_raw(head.SerializeToString() + ld(7, proof) + tail.SerializeToString())
 def duplicate_amount(c): c.set_raw(c.p.SerializeToString() + key(4, 0) + varint(1_000_000_000))
 def out_of_order(c):

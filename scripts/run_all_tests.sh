@@ -9,6 +9,9 @@ fail=0
 step() { echo; echo "######## $1"; }
 step "JANUS (Rust): cargo test";           (cd "$ROOT/janus-vault" && cargo test 2>&1 | grep -E "test result|Running|Doc-tests|FAILED|panicked") || fail=1
 (cd "$ROOT/janus-vault" && cargo test -q >/dev/null 2>&1) || { echo "cargo test FAILED"; fail=1; }
+step "JANUS (Rust): cargo fmt --check";    (cd "$ROOT/janus-vault" && cargo fmt --check) || { echo "cargo fmt FAILED"; fail=1; }
+step "JANUS (Rust): cargo clippy";         (cd "$ROOT/janus-vault" && cargo clippy -q --all-targets -- -D warnings) || { echo "cargo clippy FAILED"; fail=1; }
+step "IMPER/HERMES (Go): gofmt";           (cd "$ROOT/imper-command" && out="$(gofmt -l .)" && [ -z "$out" ] || { echo "gofmt: $out"; false; }) || fail=1
 step "IMPER/HERMES (Go): go test";         (cd "$ROOT/imper-command" && go vet ./... && go test -count=1 ./...) || fail=1
 step "JANA (Python): pytest";              (cd "$ROOT/jana-brain" && "$PY" -m pytest -q) || fail=1
 step "stress: lying_gateway_test.sh";      PYTHON="$PY" "$ROOT/test-suite/symmetry-tests/lying_gateway_test.sh" || fail=1
