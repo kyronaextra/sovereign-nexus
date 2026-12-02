@@ -318,11 +318,11 @@ impl ChainReader for QuorumChainReader {
         }
         let results = futures::future::join_all(futs).await;
         let mut values: Vec<TxReceipt> = Vec::new();
-        let mut saw_not_found = false;
+        let mut not_found = 0usize;
         for r in results {
             match r {
                 Ok(v) => values.push(v),
-                Err(ChainError::NotFound(_)) => saw_not_found = true,
+                Err(ChainError::NotFound(_)) => not_found += 1,
                 Err(_) => {}
             }
         }
@@ -331,7 +331,10 @@ impl ChainReader for QuorumChainReader {
                 return Ok(*v);
             }
         }
-        if values.is_empty() && saw_not_found && self.quorum == 1 {
+        // "Not found" is itself an answer that needs a quorum (round 2): one lagging or lying node
+        // cannot make a mined tx look missing, and with a strict-majority quorum a NotFound quorum
+        // and a Success/Reverted quorum cannot both exist.
+        if not_found >= self.quorum {
             return Err(ChainError::NotFound(h));
         }
         Err(ChainError::Unavailable(format!("receipt: no quorum on {h}")))
@@ -554,6 +557,34 @@ mod tests {
         assert!(QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Real)], 1).is_err());
         let four = (0..4).map(|_| reader(1, ChainKind::Real)).collect();
         assert!(QuorumChainReader::new(four, 2).is_err());
+    }
+
+    struct Rcpt(Option<TxReceipt>);
+    #[tonic::async_trait]
+    impl ChainReader for Rcpt {
+        async fn chain_id(&self) -> Result<u64, ChainError> { Ok(1) }
+        async fn code_len(&self, _: Address) -> Result<usize, ChainError> { Ok(1) }
+        async fn erc20_decimals(&self, _: Address) -> Result<u8, ChainError> { Ok(6) }
+        async fn erc20_balance(&self, _: Address, _: Address) -> Result<U256, ChainError> { Ok(U256::ZERO) }
+        async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::ZERO) }
+        async fn nonce(&self, _: Address) -> Result<u64, ChainError> { Ok(0) }
+        async fn receipt(&self, h: &str) -> Result<TxReceipt, ChainError> { self.0.ok_or_else(|| ChainError::NotFound(h.into())) }
+        fn describe(&self) -> String { "rcpt".into() }
+        fn kind(&self) -> ChainKind { ChainKind::Real }
+    }
+
+    #[tokio::test]
+    async fn receipt_not_found_needs_a_quorum_too() {
+        let r = |x: Option<TxReceipt>| -> Arc<dyn ChainReader> { Arc::new(Rcpt(x)) };
+        // 2 of 3 say not found -> NotFound
+        let q = QuorumChainReader::new(vec![r(None), r(None), r(Some(TxReceipt::Success))], 2).unwrap();
+        assert!(matches!(q.receipt("0x1").await, Err(ChainError::NotFound(_))));
+        // only 1 of 3 says not found -> the 2 agreeing receipts win
+        let q = QuorumChainReader::new(vec![r(None), r(Some(TxReceipt::Reverted)), r(Some(TxReceipt::Reverted))], 2).unwrap();
+        assert_eq!(q.receipt("0x1").await.unwrap(), TxReceipt::Reverted);
+        // 1 not found, 1 success, 1 reverted -> no quorum: Unavailable (never NotFound, never a guess)
+        let q = QuorumChainReader::new(vec![r(None), r(Some(TxReceipt::Success)), r(Some(TxReceipt::Reverted))], 2).unwrap();
+        assert!(matches!(q.receipt("0x1").await, Err(ChainError::Unavailable(_))));
     }
 
     #[test]
