@@ -44,11 +44,17 @@ type Engine struct {
 	Client *imper.Client
 	ZK     imper.ZKRouter // Venice.ai ZK routing seam: NOT IMPLEMENTED, unused for traffic today
 	Now    func() time.Time
+	// Reporter optionally fills ReportedChainState (round 3; nil = report nothing).
+	Reporter ChainReporter
 }
 
 func New(cfg config.Config, v Vault) *Engine {
 	c := imper.NewClient()
-	return &Engine{Cfg: cfg, Vault: v, Router: negotiator.New(cfg, c), Client: c, ZK: imper.VeniceZKRouter{}, Now: time.Now}
+	e := &Engine{Cfg: cfg, Vault: v, Router: negotiator.New(cfg, c), Client: c, ZK: imper.VeniceZKRouter{}, Now: time.Now}
+	if cfg.RPCURLEnv != "" {
+		e.Reporter = NewRPCReporter(cfg.RPCURLEnv)
+	}
+	return e
 }
 
 // AssetName maps the closed AssetClass enum to the x402 resource name sellers expose.
@@ -83,6 +89,37 @@ func HexBytes(s string, n int) ([]byte, error) {
 
 func sent(s pb.SettlementStatus) bool {
 	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED
+}
+
+// moved reports a JANUS status under which value may have moved (a broadcast tx with a hash).
+func moved(s pb.SettlementStatus) bool {
+	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED || s == pb.SettlementStatus_SETTLEMENT_STATUS_SUBMITTED
+}
+
+// recordPart appends a payment to the receipt. Only a part that moved value (confirmed/submitted,
+// with a hash) is folded into the receipt total and becomes the receipt's tx hash, so a later
+// failure cannot erase an earlier confirmed part. A REVERTED part (round 2, fix 3) keeps its hash
+// in Payments, and becomes the top-level hash only when nothing else moved; it never adds to the
+// amount, because nothing was transferred.
+func (e *Engine) recordPart(out *pb.Receipt, part uint32, r *pb.Receipt) {
+	out.Payments = append(out.Payments, &pb.Payment{
+		Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus(),
+	})
+	switch {
+	case r.GetTxHash() != "" && moved(r.GetStatus()):
+		out.TxHash = r.GetTxHash()
+		out.AmountUnits += r.GetAmountUnits()
+	case r.GetTxHash() != "" && r.GetStatus() == pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED && out.AmountUnits == 0:
+		out.TxHash = r.GetTxHash()
+	}
+}
+
+// markPartial promotes NOT_SENT to PARTIAL when at least one earlier part already confirmed.
+func markPartial(out *pb.Receipt) {
+	if out.AmountUnits == 0 {
+		return
+	}
+	out.Status = pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL
 }
 
 // SubmitDecree implements the Imper gRPC service.
@@ -146,27 +183,33 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			ChainId: in.GetChainId(), TokenAddress: tokenB,
 			Proof:         &pb.ProofRequirement{Type: proofType, Sha256Commitment: commit},
 			ProposalNonce: nonce(), DeadlineUnix: deadline, Part: part, TotalParts: uint32(len(parts)),
-			// Reported: IMPER has no RPC of its own yet, so it reports nothing. JANUS reads the chain itself.
+			// JANUS re-derives the split from the whole price, so a lying IMPER cannot skip part 1.
+			TotalAmountUnits: deal.Amount,
+		}
+		// Reported state is read fresh for EVERY part (part 1 moves the payer's nonce and balance).
+		// Optional; JANUS reads the chain itself either way and rejects any disagreement.
+		if e.Reporter != nil {
+			prop.Reported = e.Reporter.Report(ctx, tokenB, in.GetPayerAddress())
 		}
 		r, err := e.Vault.VerifyAndSettle(ctx, prop)
 		if err != nil {
+			// JANUS unreachable mid-flight: keep whatever earlier parts already confirmed.
+			markPartial(out)
 			out.Message = fmt.Sprintf("JANUS unavailable on part %d: %v", part, err)
-			return out, nil // status stays not_sent unless an earlier part confirmed
+			return out, nil
 		}
 		out.Symmetry = r.GetSymmetry()
 		out.Reason = r.GetReason()
-		out.Payments = append(out.Payments, &pb.Payment{Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus()})
-		if r.GetTxHash() != "" {
-			out.TxHash = r.GetTxHash()
-		}
+		e.recordPart(out, part, r)
 		if !sent(r.GetStatus()) {
 			if out.AmountUnits == 0 {
 				out.Status = r.GetStatus()
+			} else {
+				markPartial(out)
 			}
 			out.Message = fmt.Sprintf("part %d/%d: %s", part, len(parts), r.GetMessage())
 			return out, nil
 		}
-		out.AmountUnits += r.GetAmountUnits()
 		out.Status = r.GetStatus()
 
 		body, err := e.Client.Fetch(ctx, deal.Seller.URL, asset, imper.PaymentPayload{
@@ -176,12 +219,17 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		}, e.Cfg.Mush.MaxBytes)
 		if err != nil {
 			out.Message = fmt.Sprintf("paid part %d but seller did not deliver: %v", part, err)
+			if int(part) < len(parts) {
+				markPartial(out) // later parts withheld: only part of the price moved
+				out.Message += "; remaining payment withheld"
+			}
 			return out, nil
 		}
 		if delivered == nil {
 			if err := directives.VerifyProof(body, commitHex); err != nil {
 				out.Message = err.Error()
-				if len(parts) > 1 {
+				if int(part) < len(parts) {
+					markPartial(out)
 					out.Message += "; remaining payment withheld"
 				}
 				return out, nil
