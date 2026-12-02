@@ -1,0 +1,181 @@
+//! Token allowlist: USDC-only by default, extra tokens (x402JANA) only via JANUS config, unknown
+//! tokens rejected with the typed `TOKEN_NOT_ALLOWLISTED`, and every other check still applies to an
+//! allowlisted token (on-chain code, decimals, balance). Mocked RPC; settlement is a mock.
+mod common;
+use alloy::primitives::{address, Address, U256};
+use common::*;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use janus_vault::chain::MockChain;
+use janus_vault::config::JanusConfig;
+use janus_vault::pb::{Receipt, RejectionReason as R, SettlementProposal, SettlementStatus as S, W4RomanDecree};
+
+/// The x402JANA test token deployed on Arbitrum Sepolia (testnet only).
+const X402: Address = address!("4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc");
+const UNKNOWN: Address = address!("9999999999999999999999999999999999999999");
+
+const BASE: &str = "max_per_tx_units = 200000\nmax_daily_units = 300000\nrequire_two_part = false\n";
+const USDC_ENTRY: &str = "[[allowed_tokens]]\nchain_id = 421614\naddress = \"0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d\"\nsymbol = \"USDC\"\ndecimals = 6\n";
+const X402_ENTRY: &str =
+    "[[allowed_tokens]]\nchain_id = 421614\naddress = \"0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc\"\nsymbol = \"x402JANA\"\ndecimals = 6\n";
+
+fn cfg_with(entries: &[&str]) -> JanusConfig {
+    JanusConfig::from_toml_str(&format!("{BASE}{}", entries.join("\n"))).unwrap()
+}
+
+fn decree_for(token: Address) -> W4RomanDecree {
+    W4RomanDecree { token_address: token.to_vec(), ..decree() }
+}
+
+fn proposal_for(token: Address, amount: u64, nonce: u8) -> SettlementProposal {
+    SettlementProposal { token_address: token.to_vec(), ..proposal(amount, nonce) }
+}
+
+fn chain_with_x402() -> MockChain {
+    let mut m = honest_chain();
+    m.code_len.insert(X402, 7088);
+    m.decimals.insert(X402, 6);
+    m.token_balances.insert((X402, PAYER), U256::from(5_000_000u64));
+    m
+}
+
+struct Out {
+    registered: janus_vault::pb::RegisterDecreeResponse,
+    receipt: Option<Receipt>,
+    settler: Arc<MockSettler>,
+}
+
+/// Register a decree for `decree_token`, then (if accepted) verify a proposal for `proposal_token`.
+async fn run(chain: MockChain, c: JanusConfig, decree_token: Address, proposal_token: Address) -> Out {
+    let s = settler(confirmed());
+    let v = vault_with(Arc::new(chain), s.clone(), c);
+    let registered = v.register_decree_bytes(&enc(&decree_for(decree_token))).await;
+    let receipt = if registered.accepted { Some(v.verify_and_settle_bytes(&enc(&proposal_for(proposal_token, 50_000, 1))).await) } else { None };
+    Out { registered, receipt, settler: s }
+}
+
+fn assert_rejected(o: &Out, want: R) {
+    let r = o.receipt.as_ref().expect("decree must have registered");
+    assert_eq!(R::try_from(r.reason).unwrap(), want, "message: {}", r.message);
+    assert_eq!(r.status, S::Rejected as i32);
+    assert_eq!(o.settler.calls.load(Ordering::SeqCst), 0, "settler must not be reached");
+    assert!(r.tx_hash.is_empty());
+}
+
+fn assert_confirmed(o: &Out) {
+    let r = o.receipt.as_ref().expect("decree must have registered");
+    assert_eq!(r.status, S::Confirmed as i32, "{}", r.message);
+    assert!(r.symmetry.clone().unwrap().onchain_checked);
+    assert_eq!(o.settler.calls.load(Ordering::SeqCst), 1);
+}
+
+// ---------------- default: USDC only ----------------
+
+#[tokio::test]
+async fn default_allowlist_is_circle_usdc_only() {
+    let c = JanusConfig::default();
+    let specs = c.token_specs();
+    assert!(specs.iter().all(|t| t.symbol == "USDC" && t.decimals == 6));
+    assert!(c.allowed_token(421_614, USDC).is_some());
+    assert!(c.allowed_token(421_614, X402).is_none());
+    assert!(c.allowed_token(42_161, janus_vault::symmetry::USDC_ARBITRUM_ONE).is_some(), "inert while allow_mainnet is off");
+    assert!(c.allowed_token(42_161, USDC).is_none(), "Sepolia USDC is not a mainnet token");
+}
+
+#[tokio::test]
+async fn default_config_still_pays_usdc() {
+    assert_confirmed(&run(honest_chain(), cfg(), USDC, USDC).await);
+}
+
+#[tokio::test]
+async fn x402jana_is_refused_with_typed_error_on_a_default_config() {
+    // The decree itself is refused at registration: JANUS never stores a decree for an unknown token.
+    let o = run(chain_with_x402(), cfg(), X402, X402).await;
+    assert!(!o.registered.accepted);
+    assert_eq!(o.registered.reason, R::TokenNotAllowlisted as i32);
+    assert!(o.receipt.is_none());
+    assert_eq!(o.settler.calls.load(Ordering::SeqCst), 0);
+}
+
+// ---------------- x402JANA added only via config ----------------
+
+#[tokio::test]
+async fn x402jana_pays_when_added_by_config() {
+    let o = run(chain_with_x402(), cfg_with(&[USDC_ENTRY, X402_ENTRY]), X402, X402).await;
+    assert!(o.registered.accepted, "{}", o.registered.message);
+    assert_confirmed(&o);
+}
+
+#[tokio::test]
+async fn adding_x402jana_does_not_loosen_anything_else() {
+    let c = cfg_with(&[USDC_ENTRY, X402_ENTRY]);
+    // an unknown token is still rejected with the typed error
+    let o = run(chain_with_x402(), c.clone(), UNKNOWN, UNKNOWN).await;
+    assert!(!o.registered.accepted);
+    assert_eq!(o.registered.reason, R::TokenNotAllowlisted as i32);
+    // and USDC keeps working next to it
+    assert_confirmed(&run(chain_with_x402(), c, USDC, USDC).await);
+}
+
+#[tokio::test]
+async fn setting_allowed_tokens_replaces_the_default_so_usdc_must_be_listed_again() {
+    let only_x402 = cfg_with(&[X402_ENTRY]);
+    let o = run(chain_with_x402(), only_x402, USDC, USDC).await;
+    assert!(!o.registered.accepted);
+    assert_eq!(o.registered.reason, R::TokenNotAllowlisted as i32);
+}
+
+#[tokio::test]
+async fn token_is_bound_to_its_chain_id() {
+    // x402JANA is listed for 421614 only. The same address on another chain id is not on the list.
+    let c = cfg_with(&[USDC_ENTRY, X402_ENTRY]);
+    assert!(c.allowed_token(421_614, X402).is_some());
+    assert!(c.allowed_token(42_161, X402).is_none());
+    assert!(c.allowed_token(1, X402).is_none());
+}
+
+#[tokio::test]
+async fn decree_and_proposal_must_name_the_same_token() {
+    // Decree approved for USDC; proposal tries to spend x402JANA instead.
+    let o = run(chain_with_x402(), cfg_with(&[USDC_ENTRY, X402_ENTRY]), USDC, X402).await;
+    assert_rejected(&o, R::TokenMismatch);
+}
+
+// ---------------- the on-chain checks still apply to an allowlisted token ----------------
+
+#[tokio::test]
+async fn allowlisted_token_without_code_is_rejected() {
+    let mut m = chain_with_x402();
+    m.code_len.remove(&X402);
+    assert_rejected(&run(m, cfg_with(&[USDC_ENTRY, X402_ENTRY]), X402, X402).await, R::OnchainTokenNoCode);
+}
+
+#[tokio::test]
+async fn allowlisted_token_with_wrong_decimals_is_rejected() {
+    let mut m = chain_with_x402();
+    m.decimals.insert(X402, 18);
+    assert_rejected(&run(m, cfg_with(&[USDC_ENTRY, X402_ENTRY]), X402, X402).await, R::OnchainDecimalsMismatch);
+}
+
+#[tokio::test]
+async fn balance_is_the_balance_of_the_proposals_token_not_usdc() {
+    // The payer holds plenty of USDC but only 49,999 x402JANA units: 50,000 must be refused.
+    let mut m = chain_with_x402();
+    m.token_balances.insert((X402, PAYER), U256::from(49_999u64));
+    assert_rejected(&run(m, cfg_with(&[USDC_ENTRY, X402_ENTRY]), X402, X402).await, R::OnchainInsufficientToken);
+}
+
+#[tokio::test]
+async fn imper_report_is_checked_against_the_proposals_token_balance() {
+    let c = cfg_with(&[USDC_ENTRY, X402_ENTRY]);
+    let s = settler(confirmed());
+    let v = vault_with(Arc::new(chain_with_x402()), s.clone(), c);
+    assert!(v.register_decree_bytes(&enc(&decree_for(X402))).await.accepted);
+    let mut p = proposal_for(X402, 50_000, 1);
+    // honest chain says 5_000_000; IMPER claims something else
+    p.reported = Some(janus_vault::pb::ReportedChainState { chain_id: 421_614, payer_token_units: 9_000_000, payer_nonce: 7 });
+    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    assert_eq!(R::try_from(r.reason).unwrap(), R::GhostBalance, "{}", r.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 0);
+}

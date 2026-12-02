@@ -17,6 +17,7 @@ step "JANA (Python): pytest";              (cd "$ROOT/jana-brain" && "$PY" -m py
 step "stress: lying_gateway_test.sh";      PYTHON="$PY" "$ROOT/test-suite/symmetry-tests/lying_gateway_test.sh" || fail=1
 step "stress: mush_injection_test.sh";     PYTHON="$PY" "$ROOT/test-suite/symmetry-tests/mush_injection_test.sh" || fail=1
 step "stress: ghost_balance_test.sh";      PYTHON="$PY" "$ROOT/test-suite/symmetry-tests/ghost_balance_test.sh" || fail=1
+step "stress: allowlist_test.sh";           PYTHON="$PY" "$ROOT/test-suite/symmetry-tests/allowlist_test.sh" || fail=1
 step "e2e: scripts/e2e_local.sh";          PYTHON="$PY" "$ROOT/scripts/e2e_local.sh" || fail=1
 echo; [ $fail = 0 ] && echo "ALL GREEN" || echo "SOMETHING FAILED"
 exit $fail

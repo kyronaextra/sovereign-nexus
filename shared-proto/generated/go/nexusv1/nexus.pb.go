@@ -9,7 +9,8 @@
 //   * JANUS parses these with a strict deserializer (janus-vault/src/parser.rs): unknown fields,
 //     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
 //     (the "Mush" filter at the wire level).
-//   * All USDC amounts are integer base units (USDC has 6 decimals): 0.10 USDC = 100000.
+//   * All token amounts are integer base units of the decree's token. Every token on JANUS's allowlist
+//     (USDC by default; x402JANA only when added by config) has 6 decimals: 0.10 USDC = 100000.
 //
 // Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
 // JANUS (Rust vault).
@@ -268,7 +269,7 @@ const (
 	RejectionReason_MERCHANT_MISMATCH         RejectionReason = 27
 	RejectionReason_CHAIN_NOT_ALLOWED         RejectionReason = 28
 	RejectionReason_CHAIN_MISMATCH            RejectionReason = 29
-	RejectionReason_TOKEN_NOT_CANONICAL_USDC  RejectionReason = 30
+	RejectionReason_TOKEN_NOT_ALLOWLISTED     RejectionReason = 30 // token is not on JANUS's allowlist for this chain (was TOKEN_NOT_CANONICAL_USDC; same wire value)
 	RejectionReason_TOKEN_MISMATCH            RejectionReason = 31
 	RejectionReason_DEADLINE_INVALID          RejectionReason = 32
 	RejectionReason_NONCE_REPLAY              RejectionReason = 33
@@ -283,10 +284,10 @@ const (
 	RejectionReason_ONCHAIN_CHAIN_ID_MISMATCH    RejectionReason = 51
 	RejectionReason_ONCHAIN_TOKEN_NO_CODE        RejectionReason = 52
 	RejectionReason_ONCHAIN_DECIMALS_MISMATCH    RejectionReason = 53
-	RejectionReason_ONCHAIN_INSUFFICIENT_USDC    RejectionReason = 54
+	RejectionReason_ONCHAIN_INSUFFICIENT_TOKEN   RejectionReason = 54 // payer balance of the allowlisted token < amount (was ONCHAIN_INSUFFICIENT_USDC; same wire value)
 	RejectionReason_ONCHAIN_INSUFFICIENT_GAS     RejectionReason = 55
 	RejectionReason_ONCHAIN_MERCHANT_IS_CONTRACT RejectionReason = 56
-	RejectionReason_GHOST_BALANCE                RejectionReason = 57 // IMPER-reported USDC balance != on-chain balance
+	RejectionReason_GHOST_BALANCE                RejectionReason = 57 // IMPER-reported token balance != on-chain balance
 	RejectionReason_REPORTED_CHAIN_MISMATCH      RejectionReason = 58 // IMPER-reported chain id != on-chain chain id
 	RejectionReason_REPORTED_NONCE_MISMATCH      RejectionReason = 59 // IMPER-reported payer nonce != on-chain nonce
 	// Settlement-time re-check (state drifted between verify and sign)
@@ -319,7 +320,7 @@ var (
 		27: "MERCHANT_MISMATCH",
 		28: "CHAIN_NOT_ALLOWED",
 		29: "CHAIN_MISMATCH",
-		30: "TOKEN_NOT_CANONICAL_USDC",
+		30: "TOKEN_NOT_ALLOWLISTED",
 		31: "TOKEN_MISMATCH",
 		32: "DEADLINE_INVALID",
 		33: "NONCE_REPLAY",
@@ -333,7 +334,7 @@ var (
 		51: "ONCHAIN_CHAIN_ID_MISMATCH",
 		52: "ONCHAIN_TOKEN_NO_CODE",
 		53: "ONCHAIN_DECIMALS_MISMATCH",
-		54: "ONCHAIN_INSUFFICIENT_USDC",
+		54: "ONCHAIN_INSUFFICIENT_TOKEN",
 		55: "ONCHAIN_INSUFFICIENT_GAS",
 		56: "ONCHAIN_MERCHANT_IS_CONTRACT",
 		57: "GHOST_BALANCE",
@@ -363,7 +364,7 @@ var (
 		"MERCHANT_MISMATCH":            27,
 		"CHAIN_NOT_ALLOWED":            28,
 		"CHAIN_MISMATCH":               29,
-		"TOKEN_NOT_CANONICAL_USDC":     30,
+		"TOKEN_NOT_ALLOWLISTED":        30,
 		"TOKEN_MISMATCH":               31,
 		"DEADLINE_INVALID":             32,
 		"NONCE_REPLAY":                 33,
@@ -377,7 +378,7 @@ var (
 		"ONCHAIN_CHAIN_ID_MISMATCH":    51,
 		"ONCHAIN_TOKEN_NO_CODE":        52,
 		"ONCHAIN_DECIMALS_MISMATCH":    53,
-		"ONCHAIN_INSUFFICIENT_USDC":    54,
+		"ONCHAIN_INSUFFICIENT_TOKEN":   54,
 		"ONCHAIN_INSUFFICIENT_GAS":     55,
 		"ONCHAIN_MERCHANT_IS_CONTRACT": 56,
 		"GHOST_BALANCE":                57,
@@ -486,10 +487,10 @@ type W4RomanDecree struct {
 	IntentClass     IntentClass            `protobuf:"varint,3,opt,name=intent_class,json=intentClass,proto3,enum=nexus.v1.IntentClass" json:"intent_class,omitempty"`
 	Asset           AssetClass             `protobuf:"varint,4,opt,name=asset,proto3,enum=nexus.v1.AssetClass" json:"asset,omitempty"`
 	Priority        Priority               `protobuf:"varint,5,opt,name=priority,proto3,enum=nexus.v1.Priority" json:"priority,omitempty"`
-	MaxPriceUnits   uint64                 `protobuf:"varint,6,opt,name=max_price_units,json=maxPriceUnits,proto3" json:"max_price_units,omitempty"`     // hard price ceiling, USDC base units
+	MaxPriceUnits   uint64                 `protobuf:"varint,6,opt,name=max_price_units,json=maxPriceUnits,proto3" json:"max_price_units,omitempty"`     // hard price ceiling, base units of token_address
 	ExpiresAtUnix   int64                  `protobuf:"varint,7,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`     // decree void after this time
 	ChainId         uint64                 `protobuf:"varint,8,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`                         // 421614 = Arbitrum Sepolia
-	TokenAddress    []byte                 `protobuf:"bytes,9,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`           // exactly 20 bytes; must be Circle USDC for chain_id
+	TokenAddress    []byte                 `protobuf:"bytes,9,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`           // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
 	PayerAddress    []byte                 `protobuf:"bytes,10,opt,name=payer_address,json=payerAddress,proto3" json:"payer_address,omitempty"`          // exactly 20 bytes; the USER-controlled address (non-custodial)
 	MerchantAddress []byte                 `protobuf:"bytes,11,opt,name=merchant_address,json=merchantAddress,proto3" json:"merchant_address,omitempty"` // empty = not pinned; else exactly 20 bytes and the proposal must match
 	unknownFields   protoimpl.UnknownFields
@@ -658,12 +659,12 @@ func (x *ProofRequirement) GetSha256Commitment() []byte {
 // What IMPER *claims* about chain state. JANUS NEVER trusts these values: it reads the chain itself
 // and rejects if IMPER's claim disagrees (Ghost Balance / Lying Gateway detection).
 type ReportedChainState struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	ChainId        uint64                 `protobuf:"varint,1,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
-	PayerUsdcUnits uint64                 `protobuf:"varint,2,opt,name=payer_usdc_units,json=payerUsdcUnits,proto3" json:"payer_usdc_units,omitempty"`
-	PayerNonce     uint64                 `protobuf:"varint,3,opt,name=payer_nonce,json=payerNonce,proto3" json:"payer_nonce,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ChainId         uint64                 `protobuf:"varint,1,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
+	PayerTokenUnits uint64                 `protobuf:"varint,2,opt,name=payer_token_units,json=payerTokenUnits,proto3" json:"payer_token_units,omitempty"` // payer's balance of the proposal's token (field number unchanged; was payer_usdc_units)
+	PayerNonce      uint64                 `protobuf:"varint,3,opt,name=payer_nonce,json=payerNonce,proto3" json:"payer_nonce,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ReportedChainState) Reset() {
@@ -703,9 +704,9 @@ func (x *ReportedChainState) GetChainId() uint64 {
 	return 0
 }
 
-func (x *ReportedChainState) GetPayerUsdcUnits() uint64 {
+func (x *ReportedChainState) GetPayerTokenUnits() uint64 {
 	if x != nil {
-		return x.PayerUsdcUnits
+		return x.PayerTokenUnits
 	}
 	return 0
 }
@@ -1251,10 +1252,10 @@ const file_nexus_proto_rawDesc = "" +
 	"\x10merchant_address\x18\v \x01(\fR\x0fmerchantAddress\"h\n" +
 	"\x10ProofRequirement\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.nexus.v1.ProofTypeR\x04type\x12+\n" +
-	"\x11sha256_commitment\x18\x02 \x01(\fR\x10sha256Commitment\"z\n" +
+	"\x11sha256_commitment\x18\x02 \x01(\fR\x10sha256Commitment\"|\n" +
 	"\x12ReportedChainState\x12\x19\n" +
-	"\bchain_id\x18\x01 \x01(\x04R\achainId\x12(\n" +
-	"\x10payer_usdc_units\x18\x02 \x01(\x04R\x0epayerUsdcUnits\x12\x1f\n" +
+	"\bchain_id\x18\x01 \x01(\x04R\achainId\x12*\n" +
+	"\x11payer_token_units\x18\x02 \x01(\x04R\x0fpayerTokenUnits\x12\x1f\n" +
 	"\vpayer_nonce\x18\x03 \x01(\x04R\n" +
 	"payerNonce\"\xf4\x03\n" +
 	"\x12SettlementProposal\x12\x18\n" +
@@ -1322,7 +1323,7 @@ const file_nexus_proto_rawDesc = "" +
 	"\tProofType\x12\x1a\n" +
 	"\x16PROOF_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROOF_TYPE_HASH\x10\x01\x12\x17\n" +
-	"\x13PROOF_TYPE_TWO_PART\x10\x02*\x9e\b\n" +
+	"\x13PROOF_TYPE_TWO_PART\x10\x02*\x9c\b\n" +
 	"\x0fRejectionReason\x12 \n" +
 	"\x1cREJECTION_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPARSE_MALFORMED\x10\x01\x12\x17\n" +
@@ -1342,8 +1343,8 @@ const file_nexus_proto_rawDesc = "" +
 	"\x13MERCHANT_DENYLISTED\x10\x1a\x12\x15\n" +
 	"\x11MERCHANT_MISMATCH\x10\x1b\x12\x15\n" +
 	"\x11CHAIN_NOT_ALLOWED\x10\x1c\x12\x12\n" +
-	"\x0eCHAIN_MISMATCH\x10\x1d\x12\x1c\n" +
-	"\x18TOKEN_NOT_CANONICAL_USDC\x10\x1e\x12\x12\n" +
+	"\x0eCHAIN_MISMATCH\x10\x1d\x12\x19\n" +
+	"\x15TOKEN_NOT_ALLOWLISTED\x10\x1e\x12\x12\n" +
 	"\x0eTOKEN_MISMATCH\x10\x1f\x12\x14\n" +
 	"\x10DEADLINE_INVALID\x10 \x12\x10\n" +
 	"\fNONCE_REPLAY\x10!\x12\x10\n" +
@@ -1356,8 +1357,8 @@ const file_nexus_proto_rawDesc = "" +
 	"\x17ONCHAIN_RPC_UNAVAILABLE\x102\x12\x1d\n" +
 	"\x19ONCHAIN_CHAIN_ID_MISMATCH\x103\x12\x19\n" +
 	"\x15ONCHAIN_TOKEN_NO_CODE\x104\x12\x1d\n" +
-	"\x19ONCHAIN_DECIMALS_MISMATCH\x105\x12\x1d\n" +
-	"\x19ONCHAIN_INSUFFICIENT_USDC\x106\x12\x1c\n" +
+	"\x19ONCHAIN_DECIMALS_MISMATCH\x105\x12\x1e\n" +
+	"\x1aONCHAIN_INSUFFICIENT_TOKEN\x106\x12\x1c\n" +
 	"\x18ONCHAIN_INSUFFICIENT_GAS\x107\x12 \n" +
 	"\x1cONCHAIN_MERCHANT_IS_CONTRACT\x108\x12\x11\n" +
 	"\rGHOST_BALANCE\x109\x12\x1b\n" +

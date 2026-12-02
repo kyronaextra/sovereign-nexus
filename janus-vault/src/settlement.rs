@@ -1,4 +1,4 @@
-//! Settlement: sign and submit an ERC-20 USDC `transfer` on Arbitrum (alloy; the maintained
+//! Settlement: sign and submit an ERC-20 `transfer` of an allowlisted token (USDC by default) on Arbitrum (alloy; the maintained
 //! successor to the deprecated ethers-rs named in the brief).
 //!
 //! The ONLY entry point is [`Settler::settle`], and it takes a [`VerifiedDecree`] by value.
@@ -378,7 +378,7 @@ impl Settler for AlloySettler {
             let first = results.into_iter().find_map(|r| r.ok().and_then(|x| x.err())).map(|e| e.to_string()).unwrap_or_default();
             return SettleOutcome::not_sent(format!("every endpoint rejected the signed tx: {first}"));
         }
-        tracing::info!(%tx_hash, accepted, endpoints = providers.len(), "USDC transfer broadcast");
+        tracing::info!(%tx_hash, accepted, endpoints = providers.len(), token = %v.token_symbol(), "ERC-20 transfer broadcast");
         self.await_receipt(tx_hash, raw_tx).await
     }
     fn describe(&self) -> String {

@@ -92,7 +92,7 @@ class FakeJanus(pbg.JanusServicer):
 
     def RegisterDecree(self, req, ctx):
         self.seen.append(req.decree_id)
-        return pb.RegisterDecreeResponse(accepted=self.accept, reason=0 if self.accept else pb.TOKEN_NOT_CANONICAL_USDC)
+        return pb.RegisterDecreeResponse(accepted=self.accept, reason=0 if self.accept else pb.TOKEN_NOT_ALLOWLISTED)
 
 
 class FakeImper(pbg.ImperServicer):
@@ -121,7 +121,7 @@ def test_submit_registers_with_janus_first_and_never_reports_unhashed_payment(ac
     if accept:
         assert i.seen == [d.decree_id] and out["status"] == "not_sent"  # CONFIRMED without hash != sent
     else:
-        assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_CANONICAL_USDC"
+        assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_ALLOWLISTED"
 
 
 def test_partial_receipt_is_reported_and_never_without_hash():

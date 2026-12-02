@@ -19,6 +19,9 @@ import nexus_pb2 as pb  # noqa: E402
 
 USDC = "75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 LOOKALIKE = "75faf114eafb1BDbe2F0316DF893fd58CE46AA4e"
+# x402JANA TEST token deployed on Arbitrum Sepolia (testnet only); on the allowlist only via config.
+X402 = "4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
+UNKNOWN = "9999999999999999999999999999999999999999"
 MERCHANT = "1111111111111111111111111111111111111111"
 OTHER = "3333333333333333333333333333333333333333"
 MOCK_PAYER = "00000000000000000000000000000000000000aa"
@@ -84,7 +87,16 @@ class Case:
         return self.proposals[0]
 
     def report(self, usdc: int = 5_000_000, nonce: int = 7, chain: int = 421614):
-        self.p.reported.CopyFrom(pb.ReportedChainState(chain_id=chain, payer_usdc_units=usdc, payer_nonce=nonce))
+        self.p.reported.CopyFrom(pb.ReportedChainState(chain_id=chain, payer_token_units=usdc, payer_nonce=nonce))
+
+    def use_token(self, tok: str, balance: str = "5000000", code: int = 7088):
+        """Switch the decree and every proposal to `tok`, and make the mock chain know it."""
+        self.decree.token_address = b20(tok)
+        for p in self.proposals:
+            p.token_address = b20(tok)
+        self.chain["contracts"]["0x" + tok] = code
+        self.chain["decimals"]["0x" + tok] = 6
+        self.chain["token_balances"][f"0x{tok}:0x{self.payer}"] = balance
 
     def set_raw(self, data: bytes, i: int = 0):
         self.raw[i] = data
@@ -183,6 +195,38 @@ def nonce_lie(c): c.report(nonce=3)
 def rpc_down_with_rich_report(c):
     c.chain["rpc_down"] = True
     c.report(usdc=999_000_000)
+
+
+# ------------------------------------------------------------------ token allowlist
+# Default config (USDC only): a decree for x402JANA is refused with the typed reason.
+def x402_on_default_config(c): c.use_token(X402)
+def unknown_token_decree(c): c.use_token(UNKNOWN)
+# x402JANA config (USDC + x402JANA). Real mode: the payer holds 0 x402JANA, so a clean pass on the
+# allowlist, code and decimals ends at the balance check (nothing could ever be paid).
+def x402_allowlisted(c): c.use_token(X402)
+def x402_unknown_still_refused(c): c.use_token(UNKNOWN)
+def x402_proposal_swapped_to_usdc(c):  # decree approved x402JANA; lying IMPER proposes USDC
+    c.use_token(X402)
+    c.p.token_address = b20(USDC)
+def x402_proposal_swapped_to_unknown(c):
+    c.use_token(X402)
+    c.p.token_address = b20(UNKNOWN)
+def x402_no_code(c):
+    c.use_token(X402)
+    c.chain["contracts"].pop("0x" + X402)
+def x402_decimals_18(c):
+    c.use_token(X402)
+    c.chain["decimals"]["0x" + X402] = 18
+def x402_insufficient(c): c.use_token(X402, balance="10000")
+def x402_usdc_rich_but_no_x402(c):  # plenty of USDC, no x402JANA: the balance read is per token
+    c.use_token(X402, balance="0")
+def x402_ghost_balance(c):
+    c.use_token(X402, balance="10000")
+    c.report(usdc=5_000_000 if not c.real else 999_999_999_999)
+def x402_wrong_chain(c):
+    c.use_token(X402)
+    c.decree.chain_id = 42161
+    c.p.chain_id = 42161
 
 
 def main(argv):

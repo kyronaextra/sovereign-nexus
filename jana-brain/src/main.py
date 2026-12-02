@@ -163,7 +163,8 @@ def main(argv=None) -> int:
     try:
         decree = w4.compile_decree(c)
     except (ValueError, PermissionError) as e:
-        print(json.dumps({"error": str(e), "classification": c.__dict__}, default=str))
+        # TokenNotAllowlisted / AllowlistConfigError are ValueErrors: typed, and nothing is sent.
+        print(json.dumps({"error": str(e), "error_type": e.__class__.__name__, "classification": c.__dict__}, default=str))
         return 2
     if a.dry_run:
         print(json.dumps({"w4roman_hex": w4.to_binary(decree).hex(), "bytes": len(w4.to_binary(decree))}))

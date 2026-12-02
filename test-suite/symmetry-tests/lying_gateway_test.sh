@@ -10,7 +10,7 @@ run_case recipient_swapped          MERCHANT_MISMATCH              same
 run_case recipient_is_payer         MERCHANT_INVALID               same
 run_case recipient_is_contract      ONCHAIN_MERCHANT_IS_CONTRACT   same
 run_case token_lookalike            TOKEN_MISMATCH                 same
-run_case token_not_circle_in_decree TOKEN_NOT_CANONICAL_USDC       same
+run_case token_not_circle_in_decree TOKEN_NOT_ALLOWLISTED          same
 run_case chain_swapped              CHAIN_MISMATCH                 same
 run_case chain_rpc_mismatch         ONCHAIN_CHAIN_ID_MISMATCH      SKIP
 run_case reported_chain_lie         REPORTED_CHAIN_MISMATCH        same

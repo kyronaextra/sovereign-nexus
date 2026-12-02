@@ -64,7 +64,7 @@ func TestReporterReadsChainState(t *testing.T) {
 	f := &fakeRPC{nonce: 7, balance: fmt.Sprintf("0x%064x", 5_000_000)} // 32-byte ABI word, built at run time
 	r := reporterFor(t, f)
 	got := r.Report(context.Background(), tokenAddr, payerAddr)
-	if got == nil || got.ChainId != 421614 || got.PayerUsdcUnits != 5_000_000 || got.PayerNonce != 7 {
+	if got == nil || got.ChainId != 421614 || got.PayerTokenUnits != 5_000_000 || got.PayerNonce != 7 {
 		t.Fatalf("report = %+v", got)
 	}
 	for _, m := range f.methods {
@@ -114,7 +114,7 @@ type recordingReporter struct{ n uint64 }
 
 func (r *recordingReporter) Report(context.Context, []byte, []byte) *pb.ReportedChainState {
 	r.n++
-	return &pb.ReportedChainState{ChainId: 421614, PayerUsdcUnits: 1, PayerNonce: 6 + r.n}
+	return &pb.ReportedChainState{ChainId: 421614, PayerTokenUnits: 1, PayerNonce: 6 + r.n}
 }
 
 func TestReportedStateIsReadPerPart(t *testing.T) {

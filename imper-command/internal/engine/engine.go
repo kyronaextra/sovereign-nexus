@@ -139,6 +139,12 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 	}
 	decreeHex := hex.EncodeToString(in.GetDecreeId())
 	token := "0x" + hex.EncodeToString(in.GetTokenAddress())
+	// Pre-filter: a token that is not on the allowlist never reaches a seller. JANUS re-checks this
+	// with its own list and is the authority.
+	if !e.Cfg.TokenAllowed(in.GetChainId(), token) {
+		out.Reason = pb.RejectionReason_TOKEN_NOT_ALLOWLISTED
+		return reject("token is not on the allowlist for this chain")
+	}
 
 	deal, attempts, err := e.Router.Negotiate(ctx, negotiator.Want{
 		IntentID: decreeHex, Asset: asset, MaxPrice: in.GetMaxPriceUnits(), ChainID: in.GetChainId(), Token: token,

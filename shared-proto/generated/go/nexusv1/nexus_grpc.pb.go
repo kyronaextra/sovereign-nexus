@@ -9,7 +9,8 @@
 //   * JANUS parses these with a strict deserializer (janus-vault/src/parser.rs): unknown fields,
 //     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
 //     (the "Mush" filter at the wire level).
-//   * All USDC amounts are integer base units (USDC has 6 decimals): 0.10 USDC = 100000.
+//   * All token amounts are integer base units of the decree's token. Every token on JANUS's allowlist
+//     (USDC by default; x402JANA only when added by config) has 6 decimals: 0.10 USDC = 100000.
 //
 // Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
 // JANUS (Rust vault).

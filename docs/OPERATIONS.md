@@ -90,3 +90,16 @@ explicit go, on Arbitrum Sepolia (421614) only.
    with both hashes. Check both on an Arbitrum Sepolia explorer.
 7. Afterwards: stop JANUS, set settlement back to false, and run `janus-vault ledger-report`
    (expect no `submitted`/`reserved` rows).
+
+## Adding a token to the allowlist (testnet)
+JANUS pays Circle USDC only unless its config says otherwise. To allow the **x402JANA** test token
+(`0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`, Arbitrum Sepolia):
+1. JANUS: add USDC **and** x402JANA as `[[allowed_tokens]]` in `janus.toml` (a list REPLACES the
+   default; example at the end of `config/janus.toml`). Restart JANUS. A bad entry stops it at startup.
+2. IMPER: set `allowed_tokens` in `hermes.json` to the same list (early filter; JANUS stays the authority).
+3. JANA: write the same list to a JSON file, set `JANA_TOKENS_FILE` to it and `JANA_TOKEN_SYMBOL=x402JANA`.
+4. The payer needs x402JANA, and the seller must quote x402JANA as its `asset`.
+5. Check read-only: `janus-vault probe --config janus.toml` reports code and decimals for every listed token.
+Limits: `max_per_tx_units` and `max_daily_units` are 6-decimal base units shared by every token (the
+daily ledger is not per token), which is why only 6-decimal tokens are accepted. Remove the entry and
+restart to revoke a token; nothing else changes.

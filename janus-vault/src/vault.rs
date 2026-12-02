@@ -19,7 +19,7 @@ use crate::ledger::{DecreeRegistration, Ledger};
 use crate::parser::{self, ParsedDecree, Rejection};
 use crate::pb::{Payment, Receipt, RegisterDecreeResponse, RejectionReason as R, SettlementStatus};
 use crate::settlement::{SettleOutcome, Settler};
-use crate::symmetry::{self, canonical_usdc, hex16};
+use crate::symmetry::{self, hex16};
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -107,8 +107,8 @@ impl Vault {
         if !self.cfg.allowed_chain_ids.contains(&d.chain_id) {
             return Err(Rejection::new(R::ChainNotAllowed, format!("chain {} not allowed", d.chain_id)));
         }
-        if canonical_usdc(d.chain_id) != Some(d.token) {
-            return Err(Rejection::new(R::TokenNotCanonicalUsdc, "token is not Circle USDC for this chain"));
+        if self.cfg.allowed_token(d.chain_id, d.token).is_none() {
+            return Err(Rejection::new(R::TokenNotAllowlisted, "token is not on JANUS's allowlist for this chain"));
         }
         if d.payer == alloy::primitives::Address::ZERO {
             return Err(Rejection::new(R::PayerInvalid, "payer_address is zero"));

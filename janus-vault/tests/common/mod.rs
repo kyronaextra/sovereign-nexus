@@ -88,7 +88,7 @@ pub fn remove_db(path: &str) {
 }
 
 pub fn honest_report() -> Option<ReportedChainState> {
-    Some(ReportedChainState { chain_id: 421_614, payer_usdc_units: 5_000_000, payer_nonce: 7 })
+    Some(ReportedChainState { chain_id: 421_614, payer_token_units: 5_000_000, payer_nonce: 7 })
 }
 
 pub fn enc<M: Message>(m: &M) -> Vec<u8> {

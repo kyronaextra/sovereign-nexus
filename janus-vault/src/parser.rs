@@ -184,7 +184,7 @@ pub fn strict_decode<M: W4Mold>(bytes: &[u8]) -> Result<M, Rejection> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reported {
     pub chain_id: u64,
-    pub payer_usdc_units: u64,
+    pub payer_token_units: u64,
     pub payer_nonce: u64,
 }
 
@@ -290,7 +290,7 @@ pub fn parse_proposal(bytes: &[u8]) -> Result<ParsedProposal, Rejection> {
         part: p.part,
         total_parts: p.total_parts,
         total_amount_units: p.total_amount_units,
-        reported: p.reported.map(|r| Reported { chain_id: r.chain_id, payer_usdc_units: r.payer_usdc_units, payer_nonce: r.payer_nonce }),
+        reported: p.reported.map(|r| Reported { chain_id: r.chain_id, payer_token_units: r.payer_token_units, payer_nonce: r.payer_nonce }),
         _sealed: (),
     })
 }

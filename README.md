@@ -61,8 +61,9 @@ check in the Rust Vault, the entire security model fails."* JANUS enforces this 
 2. `symmetry.rs::verify` is the **only** constructor of `VerifiedDecree` (private fields, no
    `Default`/`Clone`). It runs offline symmetry (proposal vs the decree JANA registered directly vs
    JANUS config), then the **mandatory on-chain check over JANUS's own RPC**:
-   chain id = 421614 · token is exactly Circle USDC `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and has
-   code · `decimals() == 6` · merchant is not a contract (unless allowlisted) · payer's live USDC balance ≥
+   chain id = 421614 · token is on JANUS's **token allowlist** (default: Circle USDC
+   `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` only) and has code · `decimals()` equals the allowlist
+   entry (6) · merchant is not a contract (unless allowlisted) · payer's live balance of that token ≥
    amount · payer's ETH ≥ `min_gas_wei` · payer's nonce. Anything IMPER *reports* about the chain
    (`ReportedChainState`) must match JANUS's own reads or the proposal is rejected (Ghost Balance).
    Any RPC error or timeout fails **closed** with a typed `RejectionReason`.
@@ -72,7 +73,38 @@ check in the Rust Vault, the entire security model fails."* JANUS enforces this 
 4. Two `compile_fail` doctests in `src/lib.rs` prove that code outside `symmetry.rs` cannot build a
    `VerifiedDecree` (E0451) and that settlement cannot be called with a merely parsed proposal (E0308).
 
-There is no flag that skips the check. The USDC address is a constant, not config.
+There is no flag that skips the check. Which tokens may be paid is JANUS config (`allowed_tokens`,
+below); the default is Circle USDC only and nothing on the wire can add to it.
+
+### Token allowlist
+JANUS no longer hard-codes a single USDC. It holds an allowlist of approved tokens, each
+`{chain_id, address, symbol, decimals}`, and defaults to **Circle USDC only**. A decree or proposal for
+any other token is rejected with the typed `TOKEN_NOT_ALLOWLISTED` (wire value 30, formerly
+`TOKEN_NOT_CANONICAL_USDC`). To add a token, edit `janus-vault/config/janus.toml` (see the example at
+the end of that file). The **x402JANA** test token is added like this, and only like this:
+
+```toml
+[[allowed_tokens]]            # setting any entry REPLACES the default, so keep USDC listed
+chain_id = 421614
+address  = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
+symbol   = "USDC"
+decimals = 6
+[[allowed_tokens]]
+chain_id = 421614
+address  = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"   # x402JANA test token, Arbitrum Sepolia
+symbol   = "x402JANA"
+decimals = 6
+```
+
+Rules, all fail-closed at startup: Arbitrum Sepolia (42161 only with `allow_mainnet`); `decimals` must be
+6, because the spend limits are 6-decimal units shared by all tokens; the symbol `USDC` is reserved for
+Circle's contract (no look-alike can be listed as USDC, and Circle's contract can't be listed under
+another name); no duplicate address or symbol per chain; no zero address. On every payment JANUS
+re-checks the entry on chain (contract code present, `decimals()` equal) and reads the payer's balance
+**of that token**. IMPER (`allowed_tokens` in `hermes.json`) and JANA (`JANA_TOKENS_FILE`,
+`JANA_TOKEN_SYMBOL`) keep matching lists as early filters (IMPER refuses before contacting a seller;
+JANA refuses to compile the decree). JANUS is the authority; if the lists disagree the stricter one wins.
+`janus-vault probe` checks every allowlisted token on the probed chain.
 
 **ethers-rs → alloy.** The brief says `settlement.rs` uses ethers-rs. ethers-rs is deprecated; this repo
 fulfils that requirement with **alloy**, its maintained successor from the same maintainers.
@@ -101,28 +133,28 @@ Read-only against real Arbitrum Sepolia (nothing is ever sent):
 
 ```sh
 ARB_SEPOLIA_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc ./test-suite/symmetry-tests/ghost_balance_test.sh
-ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, USDC code size, decimals
+ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, code size + decimals of every allowlisted token
 ```
 
-## Test results (2026-12-02, build box, after Venice round 3)
+## Test results (2026-12-02, build box, after the token allowlist)
 
 | Suite | Result |
 |---|---|
-| JANUS `cargo test` | **138 passed** (55 lib unit, 10 parser, 50 symmetry/vault, 14 round-3, 2 harness flows, 2 mTLS, 5 compile_fail doctests) |
+| JANUS `cargo test` | **154 passed** (59 lib unit, 10 parser, 50 symmetry/vault, 14 round-3, **12 allowlist**, 2 harness flows, 2 mTLS, 5 compile_fail doctests) |
 | JANUS `cargo fmt --check`, `cargo clippy --all-targets -D warnings` | clean |
-| IMPER/HERMES `gofmt`, `go vet`, `go test ./...` | **43 passed** |
-| JANA `pytest` | **15 passed** |
-| `lying_gateway_test.sh` / `mush_injection_test.sh` / `ghost_balance_test.sh` (mock) | **21/21**, **16/16**, **9/9** |
-| Same scripts, real Arbitrum Sepolia, read-only | **38 + 4 skip**, **32**, **13 + 5 skip**, 0 fail (skips need a state only the mock can fake) |
-| `janus-vault probe` (read-only) | chain 421614, USDC code 1798 bytes, decimals 6, tip readable, all endpoints agree |
-| `scripts/e2e_local.sh` | JANA→IMPER→mock seller→JANUS: `not_sent`, `symmetry_ok: true`, `onchain_checked: true`; Mush over gRPC refused (`PARSE_UNKNOWN_FIELD`) |
+| IMPER/HERMES `gofmt`, `go vet`, `go test ./...` | **51 passed** (8 new: allowlist config + engine) |
+| JANA `pytest` | **39 passed** (24 new: allowlist) |
+| `lying_gateway_test.sh` / `mush_injection_test.sh` / `ghost_balance_test.sh` / `allowlist_test.sh` (mock) | **21/21**, **16/16**, **9/9**, **14/14** |
+| Same scripts, real Arbitrum Sepolia, read-only | **38 + 4 skip**, **32**, **13 + 5 skip**, **26 + 2 skip**, 0 fail (skips need a state only the mock can fake) |
+| `janus-vault probe --config <USDC + x402JANA>` (read-only) | chain 421614; USDC code 1798 bytes, decimals 6; x402JANA code 7088 bytes, decimals 6; all endpoints agree |
+| `scripts/e2e_local.sh` | default stack: `not_sent`, `symmetry_ok`, `onchain_checked`; x402JANA refused by the default stack with `TOKEN_NOT_ALLOWLISTED`; x402JANA stack (JANA+IMPER+JANUS allowlisted): `not_sent`, `symmetry_ok`, `onchain_checked`; Mush over gRPC refused |
 
 ## Round 1 hardening (Venice review fixes)
 
 - **Partial settlement (A):** if part 1 confirmed and part 2 then fails (JANUS unreachable, rejected, seller does not deliver, wrong proof), IMPER reports `SETTLEMENT_STATUS_PARTIAL` with part 1's hash and amount, never `not_sent`.
 - **Real-chain guard (B):** `AlloySettler::settle` refuses any attestation whose source is not a real RPC. No override. `serve` keeps its own outer guard too.
 - **Two-part split (C):** proposals carry `total_amount_units`. JANUS re-derives `part1 = max(1, total*first_part_bps/10000)` itself, requires part 2 = the exact remainder, and only after part 1 is **confirmed** in its ledger. Each part can be paid once per decree. With `require_two_part = true` (shipped `janus.toml`) a splittable payment cannot arrive as a single part.
-- **Pre-sign re-read (D):** right before signing, JANUS re-reads chain id, payer USDC balance and payer nonce. Drift => `SETTLEMENT_STATE_CHANGED`; RPC error => `ONCHAIN_RPC_UNAVAILABLE`. Nothing signed.
+- **Pre-sign re-read (D):** right before signing, JANUS re-reads chain id, the payer's balance of the token and payer nonce. Drift => `SETTLEMENT_STATE_CHANGED`; RPC error => `ONCHAIN_RPC_UNAVAILABLE`. Nothing signed.
 - **Durable ledger (E):** SQLite (`db_path`, `JANUS_DB_PATH`), `synchronous = FULL`. Burned nonces, per-decree spend, daily spend and part records survive restarts. Any ledger read/write error => `LEDGER_UNAVAILABLE`, nothing signed.
 
 ## Round 3 (Venice review fixes, re-implemented on the round-2 base)

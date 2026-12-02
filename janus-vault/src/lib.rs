@@ -10,7 +10,7 @@
 //!
 //! `VerifiedDecree` has private fields and no public constructor. The only code that can create
 //! one is `symmetry::verify`, and it only does so after JANUS's own RPC has confirmed the chain id,
-//! the USDC contract (code + exact Circle address + decimals = 6), the payer's USDC and gas balances,
+//! the token (on JANUS's allowlist, USDC by default; code present; decimals match), the payer's token and gas balances,
 //! the payer's nonce, and that the merchant is not a contract (unless allowlisted). Nothing IMPER
 //! (HERMES) reports is trusted. There is no runtime flag that skips this.
 //!

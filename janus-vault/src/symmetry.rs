@@ -8,9 +8,10 @@
 //!    two-part split...).
 //! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC(s) ([`ChainReader`]; possibly a
 //!    [`crate::chain::QuorumChainReader`]). It does not trust anything IMPER/HERMES reports. It
-//!    confirms: chain id (421614 unless mainnet is explicitly allowed), the token is exactly
-//!    Circle's USDC and has code, `decimals() == 6`, the merchant is not a contract (unless
-//!    allowlisted), the payer's live USDC balance, the payer's ETH for gas, and the payer's nonce.
+//!    confirms: chain id (421614 unless mainnet is explicitly allowed), the token is on JANUS's
+//!    own token allowlist (Circle's USDC by default) and has code, `decimals()` equals the
+//!    allowlist entry (6), the merchant is not a contract (unless allowlisted), the payer's live
+//!    balance of that token, the payer's ETH for gas, and the payer's nonce.
 //!    Any IMPER-reported value (`ReportedChainState`) that disagrees with the chain is itself a
 //!    rejection (Ghost Balance / Lying Gateway).
 //!
@@ -28,19 +29,11 @@ use crate::pb::{RejectionReason as R, SymmetryCheck, SymmetryResult};
 use crate::{ARBITRUM_ONE_CHAIN_ID, ARBITRUM_SEPOLIA_CHAIN_ID};
 
 /// Circle's official USDC on Arbitrum Sepolia (developers.circle.com/stablecoins/usdc-contract-addresses).
+/// Part of the DEFAULT token allowlist (`config::default_allowed_tokens`); not special-cased anywhere else.
 pub const USDC_ARBITRUM_SEPOLIA: Address = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
 /// Circle's native USDC on Arbitrum One. Only reachable if `allow_mainnet = true`.
 pub const USDC_ARBITRUM_ONE: Address = address!("af88d065e77c8cC2239327C5EDb3A432268e5831");
 pub const USDC_DECIMALS: u8 = 6;
-
-/// The one USDC contract JANUS accepts per chain. Not configurable.
-pub fn canonical_usdc(chain_id: u64) -> Option<Address> {
-    match chain_id {
-        ARBITRUM_SEPOLIA_CHAIN_ID => Some(USDC_ARBITRUM_SEPOLIA),
-        ARBITRUM_ONE_CHAIN_ID => Some(USDC_ARBITRUM_ONE),
-        _ => None,
-    }
-}
 
 pub fn hex16(b: &[u8; 16]) -> String {
     alloy::hex::encode(b)
@@ -53,7 +46,8 @@ pub struct OnChainAttestation {
     chain_id: u64,
     token_code_len: usize,
     decimals: u8,
-    payer_usdc: U256,
+    token_symbol: String,
+    payer_token_balance: U256,
     payer_eth_wei: U256,
     payer_nonce: u64,
     merchant_is_contract: bool,
@@ -72,8 +66,13 @@ impl OnChainAttestation {
     pub fn decimals(&self) -> u8 {
         self.decimals
     }
-    pub fn payer_usdc(&self) -> U256 {
-        self.payer_usdc
+    /// Symbol of the allowlisted token JANUS matched (from its own config, never from the wire).
+    pub fn token_symbol(&self) -> &str {
+        &self.token_symbol
+    }
+    /// The payer's live balance of the token, read by JANUS's own RPC.
+    pub fn payer_token_balance(&self) -> U256 {
+        self.payer_token_balance
     }
     pub fn payer_eth_wei(&self) -> U256 {
         self.payer_eth_wei
@@ -116,6 +115,9 @@ impl VerifiedDecree {
     }
     pub fn token(&self) -> Address {
         self.token
+    }
+    pub fn token_symbol(&self) -> &str {
+        self.attestation.token_symbol()
     }
     pub fn payer(&self) -> Address {
         self.payer
@@ -180,8 +182,7 @@ fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, view: &
     c.push("merchant_matches_decree", decree.merchant.is_none_or(|m| m == p.merchant), R::MerchantMismatch);
     c.push("chain_allowed", cfg.allowed_chain_ids.contains(&decree.chain_id), R::ChainNotAllowed);
     c.push("chain_matches_decree", p.chain_id == decree.chain_id, R::ChainMismatch);
-    let canon = canonical_usdc(decree.chain_id);
-    c.push("token_is_canonical_usdc", canon.is_some() && canon == Some(decree.token), R::TokenNotCanonicalUsdc);
+    c.push("token_allowlisted", cfg.allowed_token(decree.chain_id, decree.token).is_some(), R::TokenNotAllowlisted);
     c.push("token_matches_decree", p.token == decree.token, R::TokenMismatch);
     c.push("deadline_valid", p.deadline_unix > now && p.deadline_unix <= decree.expires_at_unix, R::DeadlineInvalid);
     c.push("nonce_unused", !view.nonce_used, R::NonceReplay);
@@ -322,20 +323,24 @@ async fn onchain(
         );
     }
 
-    // 2. Token: exact Circle USDC address for the chain JANUS actually sees, with code deployed.
-    let canon = canonical_usdc(rpc_chain);
-    require!(
-        "onchain_token_is_circle_usdc",
-        canon == Some(p.token) && canon == Some(decree.token),
-        R::TokenNotCanonicalUsdc,
-        format!("token {} is not Circle USDC for chain {rpc_chain}", p.token)
-    );
+    // 2. Token: on JANUS's allowlist for the chain JANUS actually sees (and the token the decree named),
+    //    with code deployed. The allowlist comes from JANUS's own config, never from the wire.
+    let spec = cfg.allowed_token(rpc_chain, p.token).filter(|_| p.token == decree.token);
+    require!("onchain_token_allowlisted", spec.is_some(), R::TokenNotAllowlisted, format!("token {} is not on the allowlist for chain {rpc_chain}", p.token));
+    let Some(spec) = spec else {
+        return Err(Rejection::new(R::TokenNotAllowlisted, "token is not allowlisted"));
+    };
     let code = read!("onchain_token_code", chain.code_len(p.token), R::OnchainTokenNoCode);
-    require!("onchain_token_code", code > 0, R::OnchainTokenNoCode, format!("no contract code at {}", p.token));
+    require!("onchain_token_code", code > 0, R::OnchainTokenNoCode, format!("no contract code at {} ({})", p.token, spec.symbol));
 
-    // 3. decimals() == 6
+    // 3. decimals() must equal the allowlist entry's decimals (6 for every supported token).
     let decimals = read!("onchain_decimals", chain.erc20_decimals(p.token), R::OnchainDecimalsMismatch);
-    require!("onchain_decimals", decimals == USDC_DECIMALS, R::OnchainDecimalsMismatch, format!("decimals() = {decimals}"));
+    require!(
+        "onchain_decimals",
+        decimals == spec.decimals,
+        R::OnchainDecimalsMismatch,
+        format!("{} decimals() = {decimals}, allowlist says {}", spec.symbol, spec.decimals)
+    );
 
     // 4. Merchant must not be a contract unless allowlisted.
     let mcode = read!("onchain_merchant_not_contract", chain.code_len(p.merchant), R::OnchainRpcUnavailable);
@@ -347,18 +352,23 @@ async fn onchain(
         format!("merchant {} has contract code", p.merchant)
     );
 
-    // 5. Payer's live USDC balance (and IMPER's claim about it). Fix 9: an answered-but-failed
-    //    balanceOf is its own code, not INSUFFICIENT_USDC.
-    let bal = read!("onchain_payer_usdc", chain.erc20_balance(p.token, decree.payer), R::OnchainBalanceReadFailed);
+    // 5. Payer's live token balance (and IMPER's claim about it). Fix 9: an answered-but-failed
+    //    balanceOf is its own code, not INSUFFICIENT_TOKEN.
+    let bal = read!("onchain_payer_token_balance", chain.erc20_balance(p.token, decree.payer), R::OnchainBalanceReadFailed);
     if let Some(rep) = p.reported {
         require!(
             "reported_balance_matches",
-            U256::from(rep.payer_usdc_units) == bal,
+            U256::from(rep.payer_token_units) == bal,
             R::GhostBalance,
-            format!("IMPER reported {} USDC units, chain says {bal}", rep.payer_usdc_units)
+            format!("IMPER reported {} {} units, chain says {bal}", rep.payer_token_units, spec.symbol)
         );
     }
-    require!("onchain_payer_usdc", bal >= U256::from(p.amount_units), R::OnchainInsufficientUsdc, format!("balance {bal} < amount {}", p.amount_units));
+    require!(
+        "onchain_payer_token_balance",
+        bal >= U256::from(p.amount_units),
+        R::OnchainInsufficientToken,
+        format!("{} balance {bal} < amount {}", spec.symbol, p.amount_units)
+    );
 
     // 6. Payer's ETH for gas.
     let eth = read!("onchain_payer_gas", chain.eth_balance(decree.payer), R::OnchainRpcUnavailable);
@@ -386,7 +396,8 @@ async fn onchain(
         chain_id: rpc_chain,
         token_code_len: code,
         decimals,
-        payer_usdc: bal,
+        token_symbol: spec.symbol.clone(),
+        payer_token_balance: bal,
         payer_eth_wei: eth,
         payer_nonce: nonce,
         merchant_is_contract,
@@ -442,7 +453,7 @@ impl VerifiedDecree {
     /// library proper, so outside code still has no way to build a `VerifiedDecree`.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn for_test(source: ChainKind, payer: Address, merchant: Address, amount_units: u64, payer_usdc: U256, payer_nonce: u64) -> Self {
+    pub(crate) fn for_test(source: ChainKind, payer: Address, merchant: Address, amount_units: u64, payer_token_balance: U256, payer_nonce: u64) -> Self {
         VerifiedDecree {
             decree_id: [1u8; 16],
             proposal_nonce: [2u8; 16],
@@ -459,7 +470,8 @@ impl VerifiedDecree {
                 chain_id: ARBITRUM_SEPOLIA_CHAIN_ID,
                 token_code_len: 1,
                 decimals: USDC_DECIMALS,
-                payer_usdc,
+                token_symbol: "USDC".into(),
+                payer_token_balance,
                 payer_eth_wei: U256::from(10u64.pow(15)),
                 payer_nonce,
                 merchant_is_contract: false,

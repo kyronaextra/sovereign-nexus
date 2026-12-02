@@ -111,27 +111,35 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
 }
 
 async fn probe(args: &[String]) -> Result<(), BoxErr> {
+    let cfg = match flag(args, "--config") {
+        Some(_) => load_cfg(args)?,
+        None => JanusConfig::default(),
+    };
     let envs = match flag(args, "--rpc-env") {
         Some(one) => vec![one],
-        None => match flag(args, "--config") {
-            Some(_) => load_cfg(args)?.rpc_url_envs,
-            None => JanusConfig::default().rpc_url_envs,
-        },
+        None => cfg.rpc_url_envs.clone(),
     };
+    let specs = cfg.token_specs();
     let mut endpoints = vec![];
     let mut seen = std::collections::BTreeSet::new();
     let mut all_ok = true;
+    let mut first_tokens: Option<Vec<serde_json::Value>> = None;
     for env in &envs {
         let res = match AlloyChainReader::from_env(env) {
             Err(e) => Err(e),
             // Per-endpoint timeout so a hung RPC cannot block the probe forever.
             Ok(r) => tokio::time::timeout(Duration::from_secs(10), async {
                 let id = r.chain_id().await?;
-                let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
-                let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
+                // Every allowlisted token on this chain: code present, decimals() as the allowlist says.
+                let mut tokens = vec![];
+                for s in specs.iter().filter(|s| s.chain_id == id) {
+                    let code = r.code_len(s.address).await?;
+                    let dec = r.erc20_decimals(s.address).await?;
+                    tokens.push((s.symbol.clone(), s.address, code, dec, s.decimals));
+                }
                 // Round 3: the confirmation-depth / reorg path needs the tip; probe it too.
                 let tip = r.latest_block().await?;
-                Ok::<_, janus_vault::chain::ChainError>((id, code, dec, tip))
+                Ok::<_, janus_vault::chain::ChainError>((id, tokens, tip))
             })
             .await
             .map_err(|_| "probe timed out".to_string())
@@ -139,9 +147,21 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
         };
         // Env NAME only; errors are URL-redacted by the chain layer.
         match res {
-            Ok((id, code, dec, tip)) => {
-                seen.insert((id, code, dec));
-                endpoints.push(json!({"env": env, "ok": true, "chain_id": id, "usdc_code_bytes": code, "usdc_decimals": dec, "latest_block": tip}));
+            Ok((id, tokens, tip)) => {
+                let tj: Vec<_> = tokens
+                    .iter()
+                    .map(|(sym, addr, code, dec, want)| {
+                        json!({"symbol": sym, "address": format!("{addr}"), "code_bytes": code, "decimals": dec, "decimals_expected": want,
+                               "ok": *code > 0 && dec == want})
+                    })
+                    .collect();
+                let token_ok = !tokens.is_empty() && tokens.iter().all(|(_, _, code, dec, want)| *code > 0 && dec == want);
+                if !token_ok {
+                    all_ok = false;
+                }
+                seen.insert((id, tokens.iter().map(|(s, a, c, d, _)| (s.clone(), *a, *c, *d)).collect::<Vec<_>>()));
+                first_tokens.get_or_insert_with(|| tj.clone());
+                endpoints.push(json!({"env": env, "ok": token_ok, "chain_id": id, "tokens": tj, "latest_block": tip}));
             }
             Err(e) => {
                 all_ok = false;
@@ -150,14 +170,17 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
         }
     }
     let agree = all_ok && seen.len() == 1;
-    let first = seen.iter().next().copied();
+    let first_chain = seen.iter().next().map(|f| f.0);
+    // Legacy keys for the default USDC entry, kept so existing scripts that read them still work.
+    let usdc = first_tokens.as_ref().and_then(|v| v.iter().find(|t| t["symbol"] == "USDC")).cloned();
     println!(
         "{}",
         json!({
             "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"),
-            "chain_id": first.map(|f| f.0),
-            "usdc_code_bytes": first.map(|f| f.1),
-            "usdc_decimals": first.map(|f| f.2),
+            "chain_id": first_chain,
+            "usdc_code_bytes": usdc.as_ref().map(|u| u["code_bytes"].clone()),
+            "usdc_decimals": usdc.as_ref().map(|u| u["decimals"].clone()),
+            "tokens": first_tokens,
             "endpoints": endpoints,
             "all_agree": agree,
         })

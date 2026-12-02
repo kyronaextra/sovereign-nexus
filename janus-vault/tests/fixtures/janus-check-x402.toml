@@ -1,0 +1,40 @@
+# Same as janus-check.toml PLUS the x402JANA test token on the allowlist (used by allowlist_test.sh).
+# JANUS config for the verify-only `check` harness (test-suite/symmetry-tests/lib/common.sh).
+# Only used by `janus-vault check --config janus-vault/tests/fixtures/janus-check.toml`.
+# Unlike serve's config/janus.toml this keeps single-part proposals legal, because the harness
+# settles nothing: the DisabledSettler never confirms a part, so a two-part payment can never
+# reach part 2 here. The confirmed-part-1 -> part-2 path is covered by the cargo tests, which can
+# drive a mock settler; there is deliberately no flag that marks a part confirmed without a chain.
+listen_addr = "127.0.0.1:0"
+allowed_chain_ids = [421614]
+allow_mainnet = false
+max_per_tx_units = 200000
+max_daily_units = 300000
+min_gas_wei = 10000000000000
+rpc_timeout_ms = 5000
+settlement_enabled = false
+rpc_url_envs = ["ARB_SEPOLIA_RPC_URL"]
+quorum = 1
+signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+receipt_timeout_secs = 60
+max_fee_per_gas_wei = 2000000000
+max_gas_limit = 3000000
+first_part_bps = 1000
+require_two_part = false
+db_path = "janus-check.sqlite"
+reconcile_interval_secs = 30
+reconcile_grace_secs = 300
+prune_interval_secs = 300
+
+# Allowlist: USDC (re-listed, because setting allowed_tokens replaces the default) + x402JANA.
+[[allowed_tokens]]
+chain_id = 421614
+address = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
+symbol = "USDC"
+decimals = 6
+
+[[allowed_tokens]]
+chain_id = 421614
+address = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
+symbol = "x402JANA"
+decimals = 6

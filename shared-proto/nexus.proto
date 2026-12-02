@@ -9,7 +9,8 @@
 //   * JANUS parses these with a strict deserializer (janus-vault/src/parser.rs): unknown fields,
 //     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
 //     (the "Mush" filter at the wire level).
-//   * All USDC amounts are integer base units (USDC has 6 decimals): 0.10 USDC = 100000.
+//   * All token amounts are integer base units of the decree's token. Every token on JANUS's allowlist
+//     (USDC by default; x402JANA only when added by config) has 6 decimals: 0.10 USDC = 100000.
 //
 // Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
 // JANUS (Rust vault).
@@ -63,10 +64,10 @@ message W4RomanDecree {
   IntentClass intent_class = 3;
   AssetClass asset = 4;
   Priority priority = 5;
-  uint64 max_price_units = 6;      // hard price ceiling, USDC base units
+  uint64 max_price_units = 6;      // hard price ceiling, base units of token_address
   int64 expires_at_unix = 7;       // decree void after this time
   uint64 chain_id = 8;             // 421614 = Arbitrum Sepolia
-  bytes token_address = 9;         // exactly 20 bytes; must be Circle USDC for chain_id
+  bytes token_address = 9;         // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
   bytes payer_address = 10;        // exactly 20 bytes; the USER-controlled address (non-custodial)
   bytes merchant_address = 11;     // empty = not pinned; else exactly 20 bytes and the proposal must match
 }
@@ -80,7 +81,7 @@ message ProofRequirement {
 // and rejects if IMPER's claim disagrees (Ghost Balance / Lying Gateway detection).
 message ReportedChainState {
   uint64 chain_id = 1;
-  uint64 payer_usdc_units = 2;
+  uint64 payer_token_units = 2;    // payer's balance of the proposal's token (field number unchanged; was payer_usdc_units)
   uint64 payer_nonce = 3;
 }
 
@@ -129,7 +130,7 @@ enum RejectionReason {
   MERCHANT_MISMATCH = 27;
   CHAIN_NOT_ALLOWED = 28;
   CHAIN_MISMATCH = 29;
-  TOKEN_NOT_CANONICAL_USDC = 30;
+  TOKEN_NOT_ALLOWLISTED = 30;           // token is not on JANUS's allowlist for this chain (was TOKEN_NOT_CANONICAL_USDC; same wire value)
   TOKEN_MISMATCH = 31;
   DEADLINE_INVALID = 32;
   NONCE_REPLAY = 33;
@@ -144,10 +145,10 @@ enum RejectionReason {
   ONCHAIN_CHAIN_ID_MISMATCH = 51;
   ONCHAIN_TOKEN_NO_CODE = 52;
   ONCHAIN_DECIMALS_MISMATCH = 53;
-  ONCHAIN_INSUFFICIENT_USDC = 54;
+  ONCHAIN_INSUFFICIENT_TOKEN = 54;      // payer balance of the allowlisted token < amount (was ONCHAIN_INSUFFICIENT_USDC; same wire value)
   ONCHAIN_INSUFFICIENT_GAS = 55;
   ONCHAIN_MERCHANT_IS_CONTRACT = 56;
-  GHOST_BALANCE = 57;                   // IMPER-reported USDC balance != on-chain balance
+  GHOST_BALANCE = 57;                   // IMPER-reported token balance != on-chain balance
   REPORTED_CHAIN_MISMATCH = 58;         // IMPER-reported chain id != on-chain chain id
   REPORTED_NONCE_MISMATCH = 59;         // IMPER-reported payer nonce != on-chain nonce
   // Settlement-time re-check (state drifted between verify and sign)

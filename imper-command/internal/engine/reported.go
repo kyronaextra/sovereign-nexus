@@ -78,7 +78,7 @@ func hexUint64(s string) (uint64, error) {
 	return v.Uint64(), nil
 }
 
-// Report reads chain id, the payer's USDC balance and PENDING nonce (what JANUS compares against)
+// Report reads chain id, the payer's balance of the proposal's token and PENDING nonce (what JANUS compares against)
 // fresh for every call, i.e. for every part: part 2 must not reuse part 1's numbers.
 func (r *RPCReporter) Report(ctx context.Context, token, payer []byte) *pb.ReportedChainState {
 	if r == nil || r.URLEnv == "" || len(token) != 20 || len(payer) != 20 {
@@ -112,5 +112,5 @@ func (r *RPCReporter) Report(ctx context.Context, token, payer []byte) *pb.Repor
 	if err != nil {
 		return nil
 	}
-	return &pb.ReportedChainState{ChainId: id, PayerUsdcUnits: bal, PayerNonce: n}
+	return &pb.ReportedChainState{ChainId: id, PayerTokenUnits: bal, PayerNonce: n}
 }

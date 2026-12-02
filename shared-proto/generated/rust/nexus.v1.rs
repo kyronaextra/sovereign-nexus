@@ -15,7 +15,7 @@ pub struct W4RomanDecree {
     pub asset: i32,
     #[prost(enumeration = "Priority", tag = "5")]
     pub priority: i32,
-    /// hard price ceiling, USDC base units
+    /// hard price ceiling, base units of token_address
     #[prost(uint64, tag = "6")]
     pub max_price_units: u64,
     /// decree void after this time
@@ -24,7 +24,7 @@ pub struct W4RomanDecree {
     /// 421614 = Arbitrum Sepolia
     #[prost(uint64, tag = "8")]
     pub chain_id: u64,
-    /// exactly 20 bytes; must be Circle USDC for chain_id
+    /// exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
     #[prost(bytes = "vec", tag = "9")]
     pub token_address: ::prost::alloc::vec::Vec<u8>,
     /// exactly 20 bytes; the USER-controlled address (non-custodial)
@@ -48,8 +48,9 @@ pub struct ProofRequirement {
 pub struct ReportedChainState {
     #[prost(uint64, tag = "1")]
     pub chain_id: u64,
+    /// payer's balance of the proposal's token (field number unchanged; was payer_usdc_units)
     #[prost(uint64, tag = "2")]
-    pub payer_usdc_units: u64,
+    pub payer_token_units: u64,
     #[prost(uint64, tag = "3")]
     pub payer_nonce: u64,
 }
@@ -320,7 +321,8 @@ pub enum RejectionReason {
     MerchantMismatch = 27,
     ChainNotAllowed = 28,
     ChainMismatch = 29,
-    TokenNotCanonicalUsdc = 30,
+    /// token is not on JANUS's allowlist for this chain (was TOKEN_NOT_CANONICAL_USDC; same wire value)
+    TokenNotAllowlisted = 30,
     TokenMismatch = 31,
     DeadlineInvalid = 32,
     NonceReplay = 33,
@@ -336,10 +338,11 @@ pub enum RejectionReason {
     OnchainChainIdMismatch = 51,
     OnchainTokenNoCode = 52,
     OnchainDecimalsMismatch = 53,
-    OnchainInsufficientUsdc = 54,
+    /// payer balance of the allowlisted token < amount (was ONCHAIN_INSUFFICIENT_USDC; same wire value)
+    OnchainInsufficientToken = 54,
     OnchainInsufficientGas = 55,
     OnchainMerchantIsContract = 56,
-    /// IMPER-reported USDC balance != on-chain balance
+    /// IMPER-reported token balance != on-chain balance
     GhostBalance = 57,
     /// IMPER-reported chain id != on-chain chain id
     ReportedChainMismatch = 58,
@@ -378,7 +381,7 @@ impl RejectionReason {
             Self::MerchantMismatch => "MERCHANT_MISMATCH",
             Self::ChainNotAllowed => "CHAIN_NOT_ALLOWED",
             Self::ChainMismatch => "CHAIN_MISMATCH",
-            Self::TokenNotCanonicalUsdc => "TOKEN_NOT_CANONICAL_USDC",
+            Self::TokenNotAllowlisted => "TOKEN_NOT_ALLOWLISTED",
             Self::TokenMismatch => "TOKEN_MISMATCH",
             Self::DeadlineInvalid => "DEADLINE_INVALID",
             Self::NonceReplay => "NONCE_REPLAY",
@@ -392,7 +395,7 @@ impl RejectionReason {
             Self::OnchainChainIdMismatch => "ONCHAIN_CHAIN_ID_MISMATCH",
             Self::OnchainTokenNoCode => "ONCHAIN_TOKEN_NO_CODE",
             Self::OnchainDecimalsMismatch => "ONCHAIN_DECIMALS_MISMATCH",
-            Self::OnchainInsufficientUsdc => "ONCHAIN_INSUFFICIENT_USDC",
+            Self::OnchainInsufficientToken => "ONCHAIN_INSUFFICIENT_TOKEN",
             Self::OnchainInsufficientGas => "ONCHAIN_INSUFFICIENT_GAS",
             Self::OnchainMerchantIsContract => "ONCHAIN_MERCHANT_IS_CONTRACT",
             Self::GhostBalance => "GHOST_BALANCE",
@@ -425,7 +428,7 @@ impl RejectionReason {
             "MERCHANT_MISMATCH" => Some(Self::MerchantMismatch),
             "CHAIN_NOT_ALLOWED" => Some(Self::ChainNotAllowed),
             "CHAIN_MISMATCH" => Some(Self::ChainMismatch),
-            "TOKEN_NOT_CANONICAL_USDC" => Some(Self::TokenNotCanonicalUsdc),
+            "TOKEN_NOT_ALLOWLISTED" => Some(Self::TokenNotAllowlisted),
             "TOKEN_MISMATCH" => Some(Self::TokenMismatch),
             "DEADLINE_INVALID" => Some(Self::DeadlineInvalid),
             "NONCE_REPLAY" => Some(Self::NonceReplay),
@@ -439,7 +442,7 @@ impl RejectionReason {
             "ONCHAIN_CHAIN_ID_MISMATCH" => Some(Self::OnchainChainIdMismatch),
             "ONCHAIN_TOKEN_NO_CODE" => Some(Self::OnchainTokenNoCode),
             "ONCHAIN_DECIMALS_MISMATCH" => Some(Self::OnchainDecimalsMismatch),
-            "ONCHAIN_INSUFFICIENT_USDC" => Some(Self::OnchainInsufficientUsdc),
+            "ONCHAIN_INSUFFICIENT_TOKEN" => Some(Self::OnchainInsufficientToken),
             "ONCHAIN_INSUFFICIENT_GAS" => Some(Self::OnchainInsufficientGas),
             "ONCHAIN_MERCHANT_IS_CONTRACT" => Some(Self::OnchainMerchantIsContract),
             "GHOST_BALANCE" => Some(Self::GhostBalance),

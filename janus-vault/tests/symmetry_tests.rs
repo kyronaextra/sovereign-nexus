@@ -181,7 +181,7 @@ async fn decree_with_non_circle_token_is_refused_at_registration() {
     d.token_address = vec![0x99; 20];
     let resp = v.register_decree_bytes(&enc(&d)).await;
     assert!(!resp.accepted);
-    assert_eq!(resp.reason, R::TokenNotCanonicalUsdc as i32);
+    assert_eq!(resp.reason, R::TokenNotAllowlisted as i32);
 }
 
 #[tokio::test]
@@ -721,7 +721,7 @@ async fn insufficient_usdc_rejected() {
     let mut c = honest_chain();
     c.token_balances.insert((USDC, PAYER), U256::from(49_999u64));
     let (r, s, _) = run(c, proposal(50_000, 1)).await;
-    assert_rejected(&r, &s, R::OnchainInsufficientUsdc);
+    assert_rejected(&r, &s, R::OnchainInsufficientToken);
 }
 
 // Fix 9: a balanceOf that reverts is a distinct code, not INSUFFICIENT_USDC.
@@ -776,7 +776,7 @@ async fn ghost_balance_rejected() {
 async fn ghost_balance_rejected_even_when_chain_has_enough() {
     let mut p = proposal(50_000, 1);
     p.reported = honest_report();
-    p.reported.as_mut().unwrap().payer_usdc_units = 9_000_000;
+    p.reported.as_mut().unwrap().payer_token_units = 9_000_000;
     let (r, s, _) = run(honest_chain(), p).await;
     assert_rejected(&r, &s, R::GhostBalance);
 }

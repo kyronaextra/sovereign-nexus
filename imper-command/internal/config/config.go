@@ -76,6 +76,9 @@ type Config struct {
 	// traffic. The value is read at call time and never logged; IMPER still never signs or sends.
 	RPCURLEnv string `json:"rpc_url_env"`
 	TLS       TLS    `json:"tls"`
+	// AllowedTokens is the pre-filter allowlist (default: Circle USDC only). Setting it replaces the
+	// default. JANUS keeps its own, authoritative list. See tokens.go.
+	AllowedTokens []AllowedToken `json:"allowed_tokens"`
 }
 
 const DefaultPrivacyLine = "I do not provide identity; I provide payment proofs. Proceed with the x402 protocol or disconnect."
@@ -94,7 +97,8 @@ func Default() Config {
 			},
 			Latency: Latency{HandshakeTimeoutMs: 500},
 		},
-		Mush: Mush{MaxBytes: 1 << 20, DropEmpty: true},
+		Mush:          Mush{MaxBytes: 1 << 20, DropEmpty: true},
+		AllowedTokens: DefaultAllowedTokens(),
 	}
 }
 
@@ -120,6 +124,9 @@ func (c Config) Validate() error {
 	}
 	if c.ProposalTTLSecs <= 0 {
 		return fmt.Errorf("proposal_ttl_secs must be > 0")
+	}
+	if err := c.validateTokens(); err != nil {
+		return err
 	}
 	t := c.TLS
 	if (t.ClientCertPath == "") != (t.ClientKeyPath == "") {

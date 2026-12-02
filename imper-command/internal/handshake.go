@@ -1,7 +1,7 @@
 // Package imper (IMPER, also called HERMES) — handshake.go implements a minimal x402-style handshake over HTTP 402 Payment Required.
 //
 // Flow (buyer side):
-//  1. GET {seller}/asset/{asset} with header X-Max-Price: <USDC base units>   (Directive 1: we state our cap)
+//  1. GET {seller}/asset/{asset} with header X-Max-Price: <token base units>   (Directive 1: we state our cap)
 //  2. Seller answers 402 with a PaymentRequired body listing what it accepts.
 //  3. Buyer pays on chain (via JANUS) and retries with X-PAYMENT: base64(JSON PaymentPayload).
 //  4. Seller verifies the payment and answers 200 with the asset.
@@ -37,7 +37,7 @@ type PaymentRequirement struct {
 	Scheme            string `json:"scheme"`
 	Network           string `json:"network"`
 	ChainID           uint64 `json:"chainId"`
-	MaxAmountRequired string `json:"maxAmountRequired"` // USDC base units, decimal string
+	MaxAmountRequired string `json:"maxAmountRequired"` // token base units, decimal string
 	PayTo             string `json:"payTo"`
 	Asset             string `json:"asset"` // token contract
 	Resource          string `json:"resource"`
