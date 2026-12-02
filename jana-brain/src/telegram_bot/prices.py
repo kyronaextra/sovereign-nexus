@@ -12,11 +12,13 @@ import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from . import coinbase_snapshot as cb_snap
+
 DEFAULT_URL = "http://127.0.0.1:57053"
 PT = ZoneInfo("America/Los_Angeles")
 TIMEOUT = 8.0
 
-USAGE = "Usage: /price [symbol|polymarket <slug>]\nSymbols: ETH, BTC, USDC, SOL, WETH, x402JANA."
+USAGE = "Usage: /price [symbol|polymarket <slug>]\nSymbols: ETH, BTC, USDC, SOL, JITOSOL, VVV, WETH, x402JANA."
 
 
 def can_view_prices(svc, user_id) -> bool:
@@ -95,10 +97,13 @@ def _valid_slug(s: str) -> bool:
     return 1 <= len(s) <= 200 and all(c.isalnum() or c in "-_" for c in s)
 
 
-def format_report(report: dict) -> str:
+def format_report(report: dict, balances: str | None = None) -> str:
     quotes = report.get("quotes") or []
     health = report.get("health") or []
     lines = ["Price quotes (read-only, no trading)", ""]
+    if balances:
+        lines.append(balances)
+        lines.append("")
     if not quotes:
         lines.append("No quotes returned.")
     for q in quotes:
@@ -222,10 +227,17 @@ def _format_health(health: list) -> str:
     return "Health: " + " · ".join(bits)
 
 
-def handle_price(client: PriceClient, args: list[str]) -> str:
+def handle_price(client: PriceClient, args: list[str], include_balances: bool = False,
+                 snapshot_path: str | None = None, now=None) -> str:
     try:
         symbol, slug = parse_args(args)
     except ValueError as e:
         return str(e)
     report = client.fetch(symbol=symbol, slug=slug)
-    return format_report(report)
+    balances = None
+    if include_balances:
+        snap = cb_snap.load_snapshot(snapshot_path)
+        balances = cb_snap.format_balances(
+            snap, now=now, quotes=report.get("quotes") or [], path=str(snapshot_path or ""),
+        )
+    return format_report(report, balances=balances)

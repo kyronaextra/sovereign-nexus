@@ -23,8 +23,8 @@ Default listen: `127.0.0.1:57053` (`HERMES_PRICES_ADDR`, or `off` to disable).
 
 | Method | Path | Meaning |
 |---|---|---|
-| GET | `/prices` | Default board (Coinbase ETH/BTC/USDC/SOL, Polymarket top 5 by 24h volume, Arbitrum WETH/USDC, x402JANA note, Robinhood status). |
-| GET | `/prices?symbol=ETH` | One symbol (`ETH`, `BTC`, `USDC`, `SOL`, `WETH`, `x402JANA`). ETH also includes the on-chain WETH/USDC quote. |
+| GET | `/prices` | Default board (Coinbase ETH/BTC/USDC/SOL/JITOSOL/VVV, Polymarket top 5 by 24h volume, Arbitrum WETH/USDC, x402JANA note, Robinhood status). |
+| GET | `/prices?symbol=ETH` | One symbol (`ETH`, `BTC`, `USDC`, `SOL`, `JITOSOL`, `VVV`, `WETH`, `x402JANA`). ETH also includes the on-chain WETH/USDC quote. |
 | GET | `/prices?source=polymarket&slug=<slug>` | One Polymarket market. |
 | GET | `/health` | Per-source health only. |
 | POST / anything else | — | `405 Method Not Allowed`. |
@@ -39,10 +39,60 @@ A standalone process exists at `imper-command/cmd/pricesfeed` for smoke tests (n
 ### Coinbase (public, no auth)
 
 `GET https://api.exchange.coinbase.com/products/<pair>/ticker` for `ETH-USD`, `BTC-USD`,
-`SOL-USD`. **There is no `USDC-USD` product on Coinbase Exchange** (Exchange returns
+`SOL-USD`, `JITOSOL-USD`, and `VVV-USD`. **There is no `USDC-USD` product on Coinbase Exchange** (Exchange returns
 `{"message":"NotFound"}`, confirmed 2026-12-02). For USDC-USD only, the feed falls back to the
 public retail spot API `https://api.coinbase.com/v2/prices/USDC-USD/spot` and labels the quote as
 a Coinbase **spot** price, never as an Exchange ticker.
+
+
+
+## Coinbase balance snapshot (owner only)
+
+The bot process **cannot call Coinbase MCP**. `/price` for the **owner** also shows a
+read-only *snapshot* of Coinbase cash and crypto balances, plus the agent x402 daily
+limit, read from a local file:
+
+`JANA_BOT_COINBASE_SNAPSHOT` or, by default, `<JANA_BOT_STATE_DIR>/coinbase-balances.json`
+(on the box: `/workspace/sovereign-nexus/telegram-data/coinbase-balances.json`).
+
+Rules:
+
+- **Sellers and payers never see this block.** Public tickers stay visible to sellers.
+- The file holds only currency, available/hold amounts, and limit figures. **No secrets,
+  no account or portfolio UUIDs.** The writer refuses to save a document that still
+  contains a UUID.
+- Numbers are never invented. A missing or invalid file says a refresh is needed.
+- Even a fresh file is labeled a **snapshot, not a live ticker**. After
+  `JANA_BOT_COINBASE_SNAPSHOT_TTL` (default 15 minutes) it is **STALE, not current**
+  and the text asks for a new MCP refresh. Stale figures may still be shown, clearly
+  marked stale.
+- Approximate USD values for crypto holdings are shown only when a **live** public
+  quote for that asset is in the same `/price` report.
+
+### How to refresh
+
+1. From a session with the Coinbase MCP connected, call **only** the read-only tools
+   `coinbase_balance` (default portfolio) and `coinbase_agent_controls_get`.
+   Never `convert_execute`, order create/edit/cancel, `transfer`, `x402_pay`, or
+   `x402_fetch`.
+2. Write the sanitized snapshot:
+
+```sh
+python3 scripts/write_coinbase_snapshot.py \
+    --balance-json /tmp/cb-balance.json \
+    --controls-json /tmp/cb-controls.json \
+    --out /workspace/sovereign-nexus/telegram-data/coinbase-balances.json
+```
+
+(or pipe `{"balance": ..., "controls": ...}` on stdin). The script strips identifiers
+and writes mode 600.
+
+### Proposed routine
+
+Because the bot cannot refresh itself, a scheduled routine (every 15 minutes, or when
+the owner hits `/price` and the snapshot is stale) should: run those two MCP reads,
+run `write_coinbase_snapshot.py`, and stop. No trading. If Coinbase MCP is not
+connected in that session, leave the existing file and let `/price` mark it stale.
 
 ### Polymarket (public, no auth)
 

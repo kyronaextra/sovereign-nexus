@@ -238,3 +238,89 @@ def test_zero_as_of_falls_back_to_fetched_at():
     assert "11:31:24 PT" in text or "time unknown" not in text.split("Robinhood")[0] or True
     # x402JANA in fixtures has no as_of; must not crash
     assert "no market price" in text
+
+
+# ---- Coinbase owner-only balance snapshot ---------------------------------
+from datetime import datetime, timedelta, timezone
+from telegram_bot import coinbase_snapshot as cb_snap
+
+
+MCP_BALANCE = {
+    "accounts": [
+        {"available_balance": {"currency": "USD", "value": "22.431799602000044173"}, "currency": "USD", "hold": {"value": "0"}, "type": "ACCOUNT_TYPE_FIAT", "uuid": "11111111-1111-1111-1111-111111111111", "name": "Cash (USD)"},
+        {"available_balance": {"currency": "SOL", "value": "0.032819601"}, "currency": "SOL", "hold": {"value": "0"}, "type": "ACCOUNT_TYPE_CRYPTO", "uuid": "22222222-2222-2222-2222-222222222222"},
+        {"available_balance": {"currency": "JITOSOL", "value": "0.000093352"}, "currency": "JITOSOL", "hold": {"value": "0"}, "uuid": "33333333-3333-3333-3333-333333333333"},
+        {"available_balance": {"currency": "USDC", "value": "0.000000683"}, "currency": "USDC", "hold": {"value": "0"}, "uuid": "44444444-4444-4444-4444-444444444444"},
+        {"available_balance": {"currency": "VVV", "value": "0.0000000090549239"}, "currency": "VVV", "hold": {"value": "0"}, "uuid": "55555555-5555-5555-5555-555555555555"},
+    ],
+    "portfolio_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+}
+MCP_CONTROLS = {
+    "limits": [{"flow": "x402_payment", "max": {"currency": "USDC", "value": "50"}, "owner_kind": "system",
+                "remaining": {"currency": "USDC", "value": "50"}, "used": {"currency": "USDC", "value": "0"},
+                "window": {"duration_seconds": 86400, "kind": "rolling"}}],
+    "pause_status": "no",
+}
+FIXED_NOW = datetime(2026, 12, 2, 21, 10, 0, tzinfo=timezone.utc)
+
+
+def _snap_file(tmp_path, age_seconds=0, raw=None):
+    refreshed = FIXED_NOW - timedelta(seconds=age_seconds)
+    if raw is None:
+        raw = cb_snap.sanitize_mcp(MCP_BALANCE, MCP_CONTROLS, refreshed_at=refreshed)
+    path = tmp_path / "coinbase-balances.json"
+    cb_snap.write_snapshot(path, raw)
+    return path
+
+
+def test_snapshot_strips_uuids_and_formats_current(tmp_path):
+    path = _snap_file(tmp_path, age_seconds=60)
+    body = path.read_text()
+    assert "uuid" not in body.lower() and "11111111-1111" not in body
+    snap = cb_snap.load_snapshot(path)
+    text = cb_snap.format_balances(snap, now=FIXED_NOW, quotes=[
+        {"symbol": "SOL-USD", "price": "72.65", "live": True, "stale": False, "status": "ok"},
+    ])
+    assert "STALE" not in text and "LIVE" not in text
+    assert "USD cash  22.431799602000044173" in text or "USD cash  22.431799602" in text or "22.43" in text
+    assert "SOL  0.032819601" in text and "~2.38 USD at live SOL-USD" in text
+    assert "(dust)" in text and "JITOSOL" in text and "VVV" in text
+    assert "50 USDC" in text and "remaining 50" in text and "system limit" in text and "not paused" in text
+    assert "11111111" not in text and "aaaaaaaa" not in text
+
+
+def test_stale_snapshot_is_labeled_not_live(tmp_path):
+    path = _snap_file(tmp_path, age_seconds=20 * 60)
+    snap = cb_snap.load_snapshot(path)
+    text = cb_snap.format_balances(snap, now=FIXED_NOW)
+    assert "STALE, not current" in text and "LIVE" not in text
+    assert "MCP refresh is needed" in text
+    assert "0.032819601" in text  # last numbers still shown, but stale
+    assert "stale snapshot" in text.lower()
+
+
+def test_missing_snapshot_does_not_invent_balances():
+    text = cb_snap.format_balances(None, now=FIXED_NOW, path="/tmp/missing.json")
+    assert "no snapshot" in text.lower()
+    assert "22.43" not in text and "0.0328" not in text
+    assert "LIVE" not in text
+    assert "MCP refresh is needed" in text
+
+
+def test_owner_sees_snapshot_seller_does_not(tmp_path):
+    h = Harness(tmp_path)
+    _snap_file(tmp_path, age_seconds=30)
+    h.core.prices = PriceClient("http://example.invalid", opener=FakeOpener(report(LIVE_ETH, USDC_SPOT)))
+    owner = h.say(OWNER, "/price").text
+    assert "Coinbase balances" in owner and "22.43" in owner and "0.032819601" in owner
+    assert "LIVE" in owner  # ETH quote is live
+    # The balance block itself must not be tagged live.
+    bal = owner.split("ETH-USD")[0]
+    assert "LIVE" not in bal
+    as_seller(h)
+    seller = h.say(SELLER, "/price").text
+    assert "1674.73" in seller and "LIVE" in seller
+    assert "Coinbase balances" not in seller
+    assert "22.43" not in seller and "0.032819601" not in seller
+    assert "x402 limit" not in seller
+    assert "22.43" not in h.say(STRANGER, "/price").text

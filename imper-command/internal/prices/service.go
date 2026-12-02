@@ -121,17 +121,17 @@ func (s *Service) bySymbol(ctx context.Context, raw string) []Quote {
 			Symbol:    raw,
 			FetchedAt: s.now().UTC(),
 			Status:    StatusError,
-			Detail:    "unknown symbol; try ETH, BTC, USDC, SOL, WETH, x402JANA, or polymarket <slug>",
+			Detail:    "unknown symbol; try ETH, BTC, USDC, SOL, JITOSOL, VVV, WETH, x402JANA, or polymarket <slug>",
 		}}
 	}
-	switch sym {
-	case "ETH-USD", "BTC-USD", "USDC-USD", "SOL-USD":
-		var out []Quote
-		out = append(out, s.coinbasePair(ctx, sym))
+	if isCoinbasePair(sym) {
+		out := []Quote{s.coinbasePair(ctx, sym)}
 		if sym == "ETH-USD" {
 			out = append(out, s.arbitrumWETH(ctx))
 		}
 		return out
+	}
+	switch sym {
 	case "WETH-USDC":
 		return []Quote{s.arbitrumWETH(ctx)}
 	case "X402JANA":
@@ -144,9 +144,18 @@ func (s *Service) bySymbol(ctx context.Context, raw string) []Quote {
 			Symbol:    raw,
 			FetchedAt: s.now().UTC(),
 			Status:    StatusError,
-			Detail:    "unknown symbol; try ETH, BTC, USDC, SOL, WETH, x402JANA, or polymarket <slug>",
+			Detail:    "unknown symbol; try ETH, BTC, USDC, SOL, JITOSOL, VVV, WETH, x402JANA, or polymarket <slug>",
 		}}
 	}
+}
+
+func isCoinbasePair(sym string) bool {
+	for _, p := range CoinbasePairs {
+		if p == sym {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeSymbol(raw string) string {
@@ -162,6 +171,10 @@ func normalizeSymbol(raw string) string {
 		return "USDC-USD"
 	case "SOL", "SOLUSD", "SOL-USD", "SOLANA":
 		return "SOL-USD"
+	case "JITOSOL", "JITOSOL-USD", "JITOSOLUSD":
+		return "JITOSOL-USD"
+	case "VVV", "VVV-USD", "VVVUSD":
+		return "VVV-USD"
 	case "WETH", "WETH-USD", "WETH-USDC", "WETHUSDC":
 		return "WETH-USDC"
 	case "JANA", "X402JANA", "X402-JANA":

@@ -22,7 +22,8 @@ const (
 
 // Known Coinbase Exchange tickers we fetch. USDC-USD is requested too, but
 // Exchange has no such product (verified 2026-12-02); see coinbase.go.
-var CoinbasePairs = []string{"ETH-USD", "BTC-USD", "USDC-USD", "SOL-USD"}
+// JITOSOL-USD and VVV-USD are public Exchange tickers for assets Kyleigh holds (read-only).
+var CoinbasePairs = []string{"ETH-USD", "BTC-USD", "USDC-USD", "SOL-USD", "JITOSOL-USD", "VVV-USD"}
 
 // Config is fully injectable so tests can use recorded fixtures and a fake clock.
 type Config struct {

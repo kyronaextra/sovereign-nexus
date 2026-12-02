@@ -50,6 +50,8 @@ func newFixtures(t *testing.T) (*httptest.Server, *fixtureUpstream) {
 	f.mux.HandleFunc("/products/ETH-USD/ticker", serve("coinbase_eth_usd.json"))
 	f.mux.HandleFunc("/products/BTC-USD/ticker", serve("coinbase_btc_usd.json"))
 	f.mux.HandleFunc("/products/SOL-USD/ticker", serve("coinbase_sol_usd.json"))
+	f.mux.HandleFunc("/products/JITOSOL-USD/ticker", serve("coinbase_jitosol_usd.json"))
+	f.mux.HandleFunc("/products/VVV-USD/ticker", serve("coinbase_vvv_usd.json"))
 	f.mux.HandleFunc("/products/USDC-USD/ticker", serve("coinbase_usdc_usd_notfound.json"))
 	f.mux.HandleFunc("/v2/prices/USDC-USD/spot", serve("coinbase_spot_usdc_usd.json"))
 	f.mux.HandleFunc("/markets", func(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +147,26 @@ func TestCoinbaseTickersFromFixtures(t *testing.T) {
 	sol := s.coinbasePair(ctx, "SOL-USD")
 	if sol.Price != "72.5" || !sol.Live {
 		t.Fatalf("SOL: %+v", sol)
+	}
+	jito := s.coinbasePair(ctx, "JITOSOL-USD")
+	if jito.Price != "94.9" || !jito.Live || jito.Source != SourceCoinbase {
+		t.Fatalf("JITOSOL: %+v", jito)
+	}
+	vvv := s.coinbasePair(ctx, "VVV-USD")
+	if vvv.Price != "23.7709" || !vvv.Live {
+		t.Fatalf("VVV: %+v", vvv)
+	}
+}
+
+func TestHeldAssetSymbols(t *testing.T) {
+	if normalizeSymbol("jitosol") != "JITOSOL-USD" || normalizeSymbol("VVV") != "VVV-USD" {
+		t.Fatal(normalizeSymbol("jitosol"), normalizeSymbol("VVV"))
+	}
+	fixed := time.Date(2026, 12, 2, 19, 23, 20, 0, time.UTC)
+	s, _ := testService(t, &fixed)
+	rep := s.Quotes(context.Background(), Query{Symbol: "JITOSOL"})
+	if len(rep.Quotes) != 1 || !rep.Quotes[0].Live || rep.Quotes[0].Price != "94.9" {
+		t.Fatalf("%+v", rep.Quotes)
 	}
 }
 

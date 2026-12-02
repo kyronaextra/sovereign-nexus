@@ -22,7 +22,7 @@ HELP = (
     "/payments - recent received + sent payments with Lumina traces\n"
     "/send <0xaddress> <amount> - prepare a send (you must press Confirm)\n"
     "/status - gateway / JANUS health and the settlement switch\n"
-    "/price [symbol|polymarket <slug>] - live quotes (read-only, no trading)\n"
+    "/price [symbol|polymarket <slug>] - live quotes (read-only, no trading); owner also sees a Coinbase balance snapshot\n"
     "/addseller <id or @user> - authorize a seller (they must have sent /start)\n"
     "/removeseller <id or @user> - drop a seller\n"
     "/sellers - list authorized sellers and their wallets\n"
@@ -350,8 +350,16 @@ class BotCore:
                 return Reply("No Mini App URL is configured yet (JANA_BOT_APP_URL, see docs/TELEGRAM_BOT.md).")
             return Reply("Tap the button below the chat to open the JANA Mini App. It shows a read-only snapshot; forms go back through me.")
         if cmd == "/price":
+            include_balances = bool(s.is_owner(uid))
+            snap = None
+            if include_balances:
+                from .coinbase_snapshot import snapshot_path
+                snap = str(snapshot_path(getattr(s.cfg, "state_dir", "") or ""))
             try:
-                text = await asyncio.to_thread(price_mod.handle_price, self.prices, args)
+                text = await asyncio.to_thread(
+                    price_mod.handle_price, self.prices, args,
+                    include_balances=include_balances, snapshot_path=snap,
+                )
             except price_mod.PriceError as e:
                 return Reply(str(e) + ". Nothing was traded.")
             return Reply(text)

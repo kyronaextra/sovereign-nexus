@@ -74,7 +74,7 @@ redactor and `httpx`/`telegram` loggers are held at WARNING (httpx would otherwi
 | `/payments` | received requests (pending / seen / received + tx), the bot's sends, and open parts from `janus-vault ledger-report` with **Lumina glyph traces** as JANUS emitted them (e.g. `S ↑ ◇ ↔ ⊛ ∅`). The bot never computes glyphs. |
 | `/send <0xaddr> <amount> [token]` | builds the payment and replies with a summary and **Confirm / Cancel** buttons. Only an owner Confirm executes it. |
 | `/status` | JANUS and IMPER reachable, chain RPC, settlement switch, caps and used, chat on/off. |
-| `/price [symbol\|polymarket <slug>]` | Read-only live quotes (Coinbase, Polymarket, Arbitrum WETH/USDC). Owner and authorized sellers. Stale quotes are labeled stale, never live. No trading. See `docs/PRICE_FEEDS.md`. |
+| `/price [symbol\|polymarket <slug>]` | Read-only live quotes (Coinbase including JITOSOL/VVV, Polymarket, Arbitrum WETH/USDC). Owner and authorized sellers. The owner also sees a Coinbase balance snapshot (never shown to sellers or payers; stale snapshots are labeled stale). Stale quotes are labeled stale, never live. No trading. See `docs/PRICE_FEEDS.md`. |
 | `/app` | opens the Mini App (section 5). |
 
 **Send safety.** Refused: anything but a 0x address; zero/burn address; the token contract; JANA's own wallet; amounts with more
