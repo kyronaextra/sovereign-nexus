@@ -1,4 +1,4 @@
-//! Token allowlist: Circle USDC and x402JANA are accepted by default on Arbitrum Sepolia; unknown
+//! Token allowlist: Circle USDC, x402JANA, and official WETH are accepted by default on Arbitrum Sepolia; unknown
 //! tokens are rejected with the typed `TOKEN_NOT_ALLOWLISTED`; every other check still applies to an
 //! allowlisted token (on-chain code, decimals, balance). Mocked RPC; settlement is a mock.
 mod common;
@@ -13,6 +13,9 @@ use janus_vault::pb::{Receipt, RejectionReason as R, SettlementProposal, Settlem
 
 /// The x402JANA test token deployed on Arbitrum Sepolia (testnet only).
 const X402: Address = address!("4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc");
+const WETH: Address = address!("980B62Da83eFf3D4576C647993b0c1D7faf17c73");
+/// Unofficial Sepolia "WETH" look-alike (not the official Arbitrum/Uniswap contract).
+const WETH_LOOKALIKE: Address = address!("1bdc540dEB9Ed1fA29964DeEcCc524A8f5e2198e");
 const UNKNOWN: Address = address!("9999999999999999999999999999999999999999");
 
 const BASE: &str = "max_per_tx_units = 200000\nmax_daily_units = 300000\nrequire_two_part = false\n";
@@ -40,6 +43,15 @@ fn chain_with_x402() -> MockChain {
     m
 }
 
+fn chain_with_weth() -> MockChain {
+    let mut m = honest_chain();
+    m.code_len.insert(WETH, 2147);
+    m.decimals.insert(WETH, 18);
+    // 2 ETH in wei — enough for the 1 ETH default per-tx cap, exact and untrimmed.
+    m.token_balances.insert((WETH, PAYER), U256::from(2_000_000_000_000_000_000u64));
+    m
+}
+
 struct Out {
     registered: janus_vault::pb::RegisterDecreeResponse,
     receipt: Option<Receipt>,
@@ -47,12 +59,18 @@ struct Out {
 }
 
 /// Register a decree for `decree_token`, then (if accepted) verify a proposal for `proposal_token`.
-async fn run(chain: MockChain, c: JanusConfig, decree_token: Address, proposal_token: Address) -> Out {
+async fn run_amount(chain: MockChain, c: JanusConfig, decree_token: Address, proposal_token: Address, amount: u64, max_price: u64) -> Out {
     let s = settler(confirmed());
     let v = vault_with(Arc::new(chain), s.clone(), c);
-    let registered = v.register_decree_bytes(&enc(&decree_for(decree_token))).await;
-    let receipt = if registered.accepted { Some(v.verify_and_settle_bytes(&enc(&proposal_for(proposal_token, 50_000, 1))).await) } else { None };
+    let mut d = decree_for(decree_token);
+    d.max_price_units = max_price;
+    let registered = v.register_decree_bytes(&enc(&d)).await;
+    let receipt = if registered.accepted { Some(v.verify_and_settle_bytes(&enc(&proposal_for(proposal_token, amount, 1))).await) } else { None };
     Out { registered, receipt, settler: s }
+}
+
+async fn run(chain: MockChain, c: JanusConfig, decree_token: Address, proposal_token: Address) -> Out {
+    run_amount(chain, c, decree_token, proposal_token, 50_000, 100_000).await
 }
 
 fn assert_rejected(o: &Out, want: R) {
@@ -73,13 +91,17 @@ fn assert_confirmed(o: &Out) {
 // ---------------- default: USDC + x402JANA (testnet) ----------------
 
 #[tokio::test]
-async fn default_allowlist_is_circle_usdc_and_x402jana_on_sepolia() {
+async fn default_allowlist_is_circle_usdc_x402jana_and_weth_on_sepolia() {
     let c = JanusConfig::default();
     assert!(c.allowed_token(421_614, USDC).is_some());
     assert!(c.allowed_token(421_614, X402).is_some());
+    let w = c.allowed_token(421_614, WETH).expect("official Sepolia WETH is default");
+    assert_eq!((w.decimals, w.eip3009), (18, false));
     assert!(c.allowed_token(42_161, janus_vault::symmetry::USDC_ARBITRUM_ONE).is_some(), "inert while allow_mainnet is off");
+    assert!(c.allowed_token(42_161, janus_vault::symmetry::WETH_ARBITRUM_ONE).is_some(), "inert mainnet WETH stays");
     assert!(c.allowed_token(42_161, USDC).is_none(), "Sepolia USDC is not a mainnet token");
     assert!(c.allowed_token(42_161, X402).is_none(), "no mainnet x402JANA entry");
+    assert!(c.allowed_token(421_614, WETH_LOOKALIKE).is_none(), "unofficial WETH is not allowlisted");
 }
 
 #[tokio::test]
@@ -188,4 +210,54 @@ async fn imper_report_is_checked_against_the_proposals_token_balance() {
     let r = v.verify_and_settle_bytes(&enc(&p)).await;
     assert_eq!(R::try_from(r.reason).unwrap(), R::GhostBalance, "{}", r.message);
     assert_eq!(s.calls.load(Ordering::SeqCst), 0);
+}
+
+// ---------------- official 18-dec WETH (exact wei, no trim to 6) ----------------
+
+#[tokio::test]
+async fn default_config_accepts_weth_exact_wei_and_one_eth_and_the_token_star_is_filled() {
+    let c = cfg();
+    // 1 wei: must not be trimmed to zero.
+    let o = run_amount(chain_with_weth(), c.clone(), WETH, WETH, 1, 1_000_000_000_000_000_000).await;
+    assert!(o.registered.accepted, "{}", o.registered.message);
+    assert_confirmed(&o);
+    let stars = janus_vault::lumina::Trace::from_receipt(o.receipt.as_ref().unwrap()).stars_line();
+    assert!(stars.contains("₿★"), "token allowlist check must pass: {stars}");
+    assert!(!stars.contains("₿☆"), "no failed token check: {stars}");
+
+    // 1 ETH in wei (1e18) — exact, untrimmed; sits on the default per-tx cap.
+    let one = 1_000_000_000_000_000_000u64;
+    let o = run_amount(chain_with_weth(), c.clone(), WETH, WETH, one, one).await;
+    assert!(o.registered.accepted, "{}", o.registered.message);
+    assert_confirmed(&o);
+
+    // 1 wei over the 1 ETH per-tx cap is refused.
+    let o = run_amount(chain_with_weth(), c, WETH, WETH, one + 1, one + 1).await;
+    assert_rejected(&o, R::PerTxLimit);
+}
+
+#[tokio::test]
+async fn unofficial_weth_lookalike_is_rejected() {
+    let mut m = chain_with_weth();
+    m.code_len.insert(WETH_LOOKALIKE, 1000);
+    m.decimals.insert(WETH_LOOKALIKE, 18);
+    m.token_balances.insert((WETH_LOOKALIKE, PAYER), U256::from(1_000_000_000_000_000_000u64));
+    let o = run_amount(m, cfg(), WETH_LOOKALIKE, WETH_LOOKALIKE, 1, 1).await;
+    assert!(!o.registered.accepted);
+    assert_eq!(o.registered.reason, R::TokenNotAllowlisted as i32);
+    assert!(o.receipt.is_none());
+}
+
+#[tokio::test]
+async fn six_decimal_tokens_are_unchanged_next_to_weth() {
+    assert_confirmed(&run(chain_with_weth(), cfg(), USDC, USDC).await);
+    assert_confirmed(&run(chain_with_x402(), cfg(), X402, X402).await);
+}
+
+#[tokio::test]
+async fn weth_wrong_on_chain_decimals_is_rejected() {
+    let mut m = chain_with_weth();
+    m.decimals.insert(WETH, 6);
+    let o = run_amount(m, cfg(), WETH, WETH, 1, 1).await;
+    assert_rejected(&o, R::OnchainDecimalsMismatch);
 }

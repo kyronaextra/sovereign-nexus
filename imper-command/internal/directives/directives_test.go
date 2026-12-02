@@ -35,6 +35,12 @@ func TestPlanPartsTwoPart(t *testing.T) {
 	if p := PlanParts(c, 80000); len(p) != 1 || p[0] != 80000 {
 		t.Fatalf("hash_proof: %v", p)
 	}
+	c = config.Default()
+	const oneEth uint64 = 1_000_000_000_000_000_000
+	p = PlanParts(c, oneEth)
+	if len(p) != 2 || p[0] != 100_000_000_000_000_000 || p[1] != 900_000_000_000_000_000 || p[0]+p[1] != oneEth {
+		t.Fatalf("1 ETH / 1000 bps must be exact in wei (no uint64 overflow): %v", p)
+	}
 }
 
 func TestQualityTerms(t *testing.T) {

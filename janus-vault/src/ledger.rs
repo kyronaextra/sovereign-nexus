@@ -210,7 +210,17 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
              raw_tx TEXT NOT NULL DEFAULT '',
              last_broadcast_unix INTEGER NOT NULL DEFAULT 0,
              mined_block INTEGER NOT NULL DEFAULT 0,
+             token TEXT NOT NULL DEFAULT '',
              PRIMARY KEY (intent, part)
+         );
+         -- Per-token daily spend. The older `daily_spend` table is no longer read or written
+         -- (legacy rows mixed every token's units, which is meaningless once 18-dec WETH exists).
+         -- Opening an older file therefore resets the daily counter (documented in OPERATIONS.md).
+         CREATE TABLE IF NOT EXISTS daily_spend_token (
+             day INTEGER NOT NULL,
+             token TEXT NOT NULL,
+             units INTEGER NOT NULL CHECK (units >= 0),
+             PRIMARY KEY (day, token)
          );
          -- History of reverted attempts, kept when a reverted part is retried.
          CREATE TABLE IF NOT EXISTS reverted_part (
@@ -236,6 +246,7 @@ fn upgrade(conn: &Connection) -> LedgerResult<()> {
         "ALTER TABLE decree_part ADD COLUMN raw_tx TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE decree_part ADD COLUMN last_broadcast_unix INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE decree_part ADD COLUMN mined_block INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE decree_part ADD COLUMN token TEXT NOT NULL DEFAULT ''",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -243,7 +254,50 @@ fn upgrade(conn: &Connection) -> LedgerResult<()> {
             }
         }
     }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS daily_spend_token (
+             day INTEGER NOT NULL,
+             token TEXT NOT NULL,
+             units INTEGER NOT NULL CHECK (units >= 0),
+             PRIMARY KEY (day, token)
+         );",
+    )?;
     Ok(())
+}
+
+/// Lowercase 0x address key for per-token daily spend.
+fn token_key(token: &str) -> String {
+    token.trim().to_ascii_lowercase()
+}
+
+fn add_daily_token(tx: &rusqlite::Transaction, day: i64, token: &str, amount_i: i64) -> LedgerResult<()> {
+    if token.is_empty() {
+        return Err(LedgerError::from_msg("daily spend requires a token address"));
+    }
+    let cur: i64 =
+        tx.query_row("SELECT units FROM daily_spend_token WHERE day = ?1 AND token = ?2", params![day, token], |r| r.get(0)).optional()?.unwrap_or(0);
+    let next = cur.checked_add(amount_i).ok_or_else(|| LedgerError::from_msg("daily spend overflow (i64)"))?;
+    tx.execute(
+        "INSERT INTO daily_spend_token (day, token, units) VALUES (?1, ?2, ?3)
+         ON CONFLICT(day, token) DO UPDATE SET units = ?3",
+        params![day, token, next],
+    )?;
+    Ok(())
+}
+
+fn sub_daily_token(tx: &rusqlite::Transaction, day: i64, token: &str, amount_i: i64) -> LedgerResult<()> {
+    if token.is_empty() {
+        // Legacy in-flight row from before the per-token table: the old `daily_spend` counter is
+        // no longer used, so there is nothing to decrement.
+        return Ok(());
+    }
+    tx.execute("UPDATE daily_spend_token SET units = MAX(0, units - ?3) WHERE day = ?1 AND token = ?2", params![day, token, amount_i])?;
+    Ok(())
+}
+
+fn part_token(tx: &rusqlite::Transaction, intent: &str, part: u32) -> LedgerResult<String> {
+    let v: Option<String> = tx.query_row("SELECT token FROM decree_part WHERE intent = ?1 AND part = ?2", params![intent, part], |r| r.get(0)).optional()?;
+    Ok(token_key(&v.unwrap_or_default()))
 }
 
 fn open_conn(path: &str) -> LedgerResult<Connection> {
@@ -335,9 +389,11 @@ impl Ledger {
 
     /// Spend recorded for the UTC day containing `now_unix`. Days are keyed, never deleted, so a
     /// clock that steps backwards cannot zero the total.
-    pub async fn spent_today(&self, now_unix: i64) -> LedgerResult<u64> {
+    pub async fn spent_today(&self, now_unix: i64, token: String) -> LedgerResult<u64> {
+        let token = token_key(&token);
         self.read(move |c| {
-            let v: Option<i64> = c.query_row("SELECT units FROM daily_spend WHERE day = ?1", params![day_of(now_unix)], |r| r.get(0)).optional()?;
+            let v: Option<i64> =
+                c.query_row("SELECT units FROM daily_spend_token WHERE day = ?1 AND token = ?2", params![day_of(now_unix), token], |r| r.get(0)).optional()?;
             to_u64(v.unwrap_or(0))
         })
         .await
@@ -377,11 +433,13 @@ impl Ledger {
     }
 
     /// One consistent read of everything symmetry needs for this proposal.
-    pub async fn snapshot(&self, intent: String, nonce: String, now_unix: i64) -> LedgerResult<LedgerView> {
+    pub async fn snapshot(&self, intent: String, nonce: String, now_unix: i64, token: String) -> LedgerResult<LedgerView> {
+        let token = token_key(&token);
         self.read(move |c| {
             let nonce_used = c.query_row("SELECT 1 FROM used_nonce WHERE nonce = ?1", params![nonce], |_| Ok(())).optional()?.is_some();
             let spent: Option<i64> = c.query_row("SELECT units FROM intent_spend WHERE intent = ?1", params![intent], |r| r.get(0)).optional()?;
-            let today: Option<i64> = c.query_row("SELECT units FROM daily_spend WHERE day = ?1", params![day_of(now_unix)], |r| r.get(0)).optional()?;
+            let today: Option<i64> =
+                c.query_row("SELECT units FROM daily_spend_token WHERE day = ?1 AND token = ?2", params![day_of(now_unix), token], |r| r.get(0)).optional()?;
             Ok(LedgerView {
                 nonce_used,
                 spent_on_decree: to_u64(spent.unwrap_or(0))?,
@@ -420,8 +478,13 @@ impl Ledger {
         now_unix: i64,
         payer: String,
         tx_nonce: u64,
+        token: String,
     ) -> LedgerResult<()> {
         let (amount_i, total_i, nonce_i) = (to_i64(amount)?, to_i64(total)?, to_i64(tx_nonce)?);
+        let token = token_key(&token);
+        if token.is_empty() {
+            return Err(LedgerError::from_msg("reserve requires a token address"));
+        }
         self.apply(move |c| {
             let tx = c.transaction()?;
             tx.execute(
@@ -432,20 +495,16 @@ impl Ledger {
             )?;
             tx.execute("DELETE FROM decree_part WHERE intent = ?1 AND part = ?2 AND status = 'reverted'", params![intent, part])?;
             tx.execute(
-                "INSERT INTO decree_part (intent, part, total_parts, amount, total, status, reserved_unix, deadline_unix, payer, tx_nonce)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![intent, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str(), now_unix, deadline_unix, payer, nonce_i],
+                "INSERT INTO decree_part (intent, part, total_parts, amount, total, status, reserved_unix, deadline_unix, payer, tx_nonce, token)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![intent, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str(), now_unix, deadline_unix, payer, nonce_i, token],
             )?;
             tx.execute(
                 "INSERT INTO intent_spend (intent, units) VALUES (?1, ?2)
                  ON CONFLICT(intent) DO UPDATE SET units = units + ?2",
                 params![intent, amount_i],
             )?;
-            tx.execute(
-                "INSERT INTO daily_spend (day, units) VALUES (?1, ?2)
-                 ON CONFLICT(day) DO UPDATE SET units = units + ?2",
-                params![day_of(now_unix), amount_i],
-            )?;
+            add_daily_token(&tx, day_of(now_unix), &token, amount_i)?;
             tx.commit()?;
             Ok(())
         })
@@ -543,8 +602,9 @@ impl Ledger {
             if n != 1 {
                 return Err(LedgerError::from_msg(format!("no in-flight part {part} for {intent} to mark reverted")));
             }
+            let token = part_token(&tx, &intent, part)?;
             tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent, amount_i])?;
-            tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
+            sub_daily_token(&tx, day_of(reserved_unix), &token, amount_i)?;
             tx.commit()?;
             Ok(())
         })
@@ -556,9 +616,10 @@ impl Ledger {
         let amount_i = to_i64(amount)?;
         self.apply(move |c| {
             let tx = c.transaction()?;
+            let token = part_token(&tx, &intent, part)?;
             tx.execute("DELETE FROM decree_part WHERE intent = ?1 AND part = ?2", params![intent, part])?;
             tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent, amount_i])?;
-            tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
+            sub_daily_token(&tx, day_of(reserved_unix), &token, amount_i)?;
             tx.commit()?;
             Ok(())
         })
@@ -713,6 +774,8 @@ mod tests {
     use super::*;
 
     const P: &str = "0x00000000000000000000000000000000000000aa";
+    const T: &str = "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d";
+    const T_WETH: &str = "0x980b62da83eff3d4576c647993b0c1d7faf17c73";
 
     async fn open_mem() -> Ledger {
         Ledger::open_memory().await.unwrap()
@@ -732,19 +795,19 @@ mod tests {
     #[tokio::test]
     async fn day_rolls_over() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 1, 10, 10, 100_000, 86_400 * 5 + 10, P.into(), 0).await.unwrap();
-        assert_eq!(l.spent_today(86_400 * 5 + 20).await.unwrap(), 10);
-        assert_eq!(l.spent_today(86_400 * 6 + 1).await.unwrap(), 0);
+        l.reserve("a".into(), 1, 1, 10, 10, 100_000, 86_400 * 5 + 10, P.into(), 0, T.into()).await.unwrap();
+        assert_eq!(l.spent_today(86_400 * 5 + 20, T.into()).await.unwrap(), 10);
+        assert_eq!(l.spent_today(86_400 * 6 + 1, T.into()).await.unwrap(), 0);
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
-        assert_eq!(l.spent_today(86_400 * 5 + 30).await.unwrap(), 10);
+        assert_eq!(l.spent_today(86_400 * 5 + 30, T.into()).await.unwrap(), 10);
     }
 
     #[tokio::test]
     async fn release_undoes_reserve() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0).await.unwrap();
+        l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0, T.into()).await.unwrap();
         l.release("a".into(), 1, 10, 100).await.unwrap();
-        assert_eq!(l.spent_today(100).await.unwrap(), 0);
+        assert_eq!(l.spent_today(100, T.into()).await.unwrap(), 0);
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
         assert!(l.parts("a".into()).await.unwrap().is_empty());
     }
@@ -752,17 +815,17 @@ mod tests {
     #[tokio::test]
     async fn a_part_can_only_be_reserved_once() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
-        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.is_err());
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.unwrap();
+        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.is_err());
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
-        assert_eq!(l.spent_today(100).await.unwrap(), 10);
+        assert_eq!(l.spent_today(100, T.into()).await.unwrap(), 10);
     }
 
     #[tokio::test]
     async fn mark_part_requires_a_reservation() {
         let l = open_mem().await;
         assert!(l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.is_err());
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.unwrap();
         l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.unwrap();
         assert_eq!(l.parts("a".into()).await.unwrap()[0].status, PartStatus::Confirmed);
     }
@@ -773,7 +836,7 @@ mod tests {
         {
             let l = Ledger::open(&path).await.unwrap();
             l.burn_nonce("deadbeef".into(), 5_000, 1000).await.unwrap();
-            l.reserve("intent-x".into(), 1, 2, 42, 420, 5_000, 1000, P.into(), 0).await.unwrap();
+            l.reserve("intent-x".into(), 1, 2, 42, 420, 5_000, 1000, P.into(), 0, T.into()).await.unwrap();
             l.mark_part("intent-x".into(), 1, PartStatus::Confirmed, "0xabc".into()).await.unwrap();
         }
         let l2 = Ledger::open(&path).await.unwrap();
@@ -809,7 +872,7 @@ mod tests {
     #[tokio::test]
     async fn reverted_keeps_row_and_releases_spend() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.unwrap();
         l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.unwrap();
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
         let p = l.parts("a".into()).await.unwrap();
@@ -820,9 +883,9 @@ mod tests {
     #[tokio::test]
     async fn reverted_part_can_be_re_reserved_and_history_is_kept() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.unwrap();
         l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.unwrap();
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 200, P.into(), 1).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 200, P.into(), 1, T.into()).await.unwrap();
         let p = l.parts("a".into()).await.unwrap();
         assert_eq!((p.len(), p[0].status), (1, PartStatus::Reserved));
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
@@ -833,17 +896,17 @@ mod tests {
     #[tokio::test]
     async fn a_confirmed_part_cannot_be_marked_reverted_or_replaced() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0, T.into()).await.unwrap();
         l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.unwrap();
         assert!(l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.is_err());
-        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 1).await.is_err());
+        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 1, T.into()).await.is_err());
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
     }
 
     #[tokio::test]
     async fn due_submitted_carries_payer_and_pinned_nonce() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 777, 100, P.into(), 42).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 777, 100, P.into(), 42, T.into()).await.unwrap();
         l.mark_part("a".into(), 1, PartStatus::Submitted, "0xs".into()).await.unwrap();
         let d = l.due_submitted().await.unwrap();
         assert_eq!((d[0].payer.as_str(), d[0].tx_nonce, d[0].deadline_unix), (P, 42, 777));
@@ -865,7 +928,7 @@ mod tests {
         assert!(l.spent_on_intent("a".into()).await.is_err());
         assert!(l.nonce_used("n".into()).await.is_err());
         assert!(l.burn_nonce("n".into(), 1, 1).await.is_err());
-        assert!(l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0).await.is_err());
+        assert!(l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0, T.into()).await.is_err());
         // an I/O error on registration is an Err, never mistaken for a content Conflict
         assert!(l.register_decree("id".into(), vec![1]).await.is_err());
     }
@@ -890,12 +953,33 @@ mod tests {
         assert!(l.nonce_used("old".into()).await.unwrap());
         // deadline_unix = 0 (unknown) rows are never pruned
         assert_eq!(l.prune_expired_nonces(i64::MAX / 2).await.unwrap(), 0);
-        l.reserve("a".into(), 1, 2, 10, 100, 500, 100, P.into(), 3).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 500, 100, P.into(), 3, T.into()).await.unwrap();
         l.mark_part("a".into(), 1, PartStatus::Submitted, "0xs".into()).await.unwrap();
         assert_eq!(l.due_submitted().await.unwrap()[0].tx_nonce, 3);
         drop(l);
         // Re-open: the ALTERs now hit "duplicate column" and are ignored.
         assert!(Ledger::open(&path).await.is_ok());
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn daily_spend_is_isolated_per_token_and_18_dec_wei_is_exact() {
+        let path = tmp_path("daily-token");
+        let l = Ledger::open(&path).await.unwrap();
+        // 1 wei WETH vs 10 USDC-units on the same day must not share a counter.
+        l.reserve("w".into(), 1, 1, 1, 1, 100, 100, P.into(), 0, T_WETH.into()).await.unwrap();
+        l.reserve("u".into(), 1, 1, 10, 10, 100, 100, P.into(), 1, T.into()).await.unwrap();
+        assert_eq!(l.spent_today(100, T_WETH.into()).await.unwrap(), 1);
+        assert_eq!(l.spent_today(100, T.into()).await.unwrap(), 10);
+        // exact 1 ETH in wei (1e18) and the default 5 ETH cap both fit i64
+        let one_eth: u64 = 1_000_000_000_000_000_000;
+        l.reserve("w2".into(), 1, 1, one_eth, one_eth, 100, 100, P.into(), 2, T_WETH.into()).await.unwrap();
+        assert_eq!(l.spent_today(100, T_WETH.into()).await.unwrap(), 1 + one_eth);
+        l.release("w2".into(), 1, one_eth, 100).await.unwrap();
+        assert_eq!(l.spent_today(100, T_WETH.into()).await.unwrap(), 1);
+        assert_eq!(l.spent_today(100, T.into()).await.unwrap(), 10);
+        // mixed-case token key is the same address
+        assert_eq!(l.spent_today(100, T_WETH.to_ascii_uppercase()).await.unwrap(), 1);
         cleanup(&path);
     }
 }

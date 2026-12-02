@@ -9,8 +9,8 @@
 //! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC(s) ([`ChainReader`]; possibly a
 //!    [`crate::chain::QuorumChainReader`]). It does not trust anything IMPER/HERMES reports. It
 //!    confirms: chain id (421614 unless mainnet is explicitly allowed), the token is on JANUS's
-//!    own token allowlist (Circle USDC and x402JANA on Arbitrum Sepolia by default) and has code, `decimals()` equals the
-//!    allowlist entry (6), the merchant is not a contract (unless allowlisted), the payer's live
+//!    own token allowlist (Circle USDC, x402JANA, and official WETH on Arbitrum Sepolia by default) and has code, `decimals()` equals the
+//!    allowlist entry (6 or 18; exact integer base units, never trimmed), the merchant is not a contract (unless allowlisted), the payer's live
 //!    balance of that token, the payer's ETH for gas, and the payer's nonce.
 //!    Any IMPER-reported value (`ReportedChainState`) that disagrees with the chain is itself a
 //!    rejection (Ghost Balance / Lying Gateway).
@@ -35,7 +35,18 @@ pub const USDC_ARBITRUM_SEPOLIA: Address = address!("75faf114eafb1BDbe2F0316DF89
 pub const USDC_ARBITRUM_ONE: Address = address!("af88d065e77c8cC2239327C5EDb3A432268e5831");
 /// x402JANA test token on Arbitrum Sepolia (testnet only). Part of the default allowlist. No mainnet entry.
 pub const X402JANA_ARBITRUM_SEPOLIA: Address = address!("4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc");
+/// Official Arbitrum Sepolia WETH (Arbitrum docs / Uniswap). 18 decimals, no EIP-3009.
+/// On-chain verified 2026-12-02 (America/Los_Angeles): name/symbol "WETH", decimals 18, code 2147 bytes.
+pub const WETH_ARBITRUM_SEPOLIA: Address = address!("980B62Da83eFf3D4576C647993b0c1D7faf17c73");
+/// Canonical Arbitrum One WETH. Inert unless `allow_mainnet` is on (same pattern as USDC One).
+pub const WETH_ARBITRUM_ONE: Address = address!("82aF49447D8a07e3bd95BD0d56f35241523fBab1");
 pub const USDC_DECIMALS: u8 = 6;
+/// WETH / native wrapped ETH decimals (wei). The real path keeps this exact; it never trims to 6.
+pub const WETH_DECIMALS: u8 = 18;
+/// Default WETH per-tx cap: 1 ETH in wei. Fits `i64` (ledger) and `u64` (wire).
+pub const WETH_MAX_PER_TX_UNITS: u64 = 1_000_000_000_000_000_000;
+/// Default WETH daily cap: 5 ETH in wei. Fits `i64` (~9.22 ETH max).
+pub const WETH_MAX_DAILY_UNITS: u64 = 5_000_000_000_000_000_000;
 /// Circle USDC's EIP-712 domain (on-chain `name()` / `version()`): name "USD Coin", version "2".
 pub const USDC_EIP712_NAME: &str = "USD Coin";
 pub const USDC_EIP712_VERSION: &str = "2";
@@ -181,7 +192,7 @@ fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, view: &
         "amount_within_max_price",
         p.amount_units <= decree.max_price_units
             && p.total_amount_units <= decree.max_price_units
-            && spent.saturating_add(p.amount_units) <= decree.max_price_units,
+            && spent.checked_add(p.amount_units).is_some_and(|s| s <= decree.max_price_units),
         R::AmountOverMaxPrice,
     );
     c.push("payer_valid", decree.payer != Address::ZERO, R::PayerInvalid);
@@ -194,8 +205,13 @@ fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, view: &
     c.push("token_matches_decree", p.token == decree.token, R::TokenMismatch);
     c.push("deadline_valid", p.deadline_unix > now && p.deadline_unix <= decree.expires_at_unix, R::DeadlineInvalid);
     c.push("nonce_unused", !view.nonce_used, R::NonceReplay);
-    c.push("per_tx_limit", p.amount_units <= cfg.max_per_tx_units, R::PerTxLimit);
-    c.push("daily_limit", view.spent_today.saturating_add(p.amount_units) <= cfg.max_daily_units, R::DailyLimit);
+    // Per-token caps in that token's base units (WETH wei vs USDC 10⁻⁶). Mixing them in one
+    // counter would be meaningless; `spent_today` is also per-token (see ledger).
+    let caps = cfg.allowed_token(decree.chain_id, decree.token);
+    let max_tx = caps.as_ref().map(|s| s.max_per_tx_units).unwrap_or(cfg.max_per_tx_units);
+    let max_day = caps.as_ref().map(|s| s.max_daily_units).unwrap_or(cfg.max_daily_units);
+    c.push("per_tx_limit", p.amount_units <= max_tx, R::PerTxLimit);
+    c.push("daily_limit", view.spent_today.checked_add(p.amount_units).is_some_and(|s| s <= max_day), R::DailyLimit);
     c.push("part_valid", (1..=2).contains(&p.total_parts) && p.part >= 1 && p.part <= p.total_parts, R::PartInvalid);
     c.push("part_split_valid", part_split_valid(p, cfg, view), R::PartSplitInvalid);
     c.push("proof_commitment_nonzero", p.sha256_commitment != [0u8; 32], R::ProofInvalid);
@@ -617,5 +633,18 @@ mod split_tests {
         let rev = with_part1(80_000, 8_000, PartStatus::Reverted);
         assert!(part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &rev));
         assert!(!part_split_valid(&prop(80_000, 1, 2, 80_000), &cfg(true), &rev), "retry must still be the exact first part");
+    }
+
+    #[test]
+    fn plan_two_parts_one_eth_is_exact_in_wei() {
+        let one_eth = 1_000_000_000_000_000_000u64;
+        let (first, second) = plan_two_parts(one_eth, 1000).expect("1 ETH must split");
+        assert_eq!(first, 100_000_000_000_000_000, "1000 bps of 1e18 is 1e17, exact, no overflow");
+        assert_eq!(second, 900_000_000_000_000_000);
+        assert_eq!(first + second, one_eth);
+        // 1 wei cannot split; 2 wei can.
+        assert_eq!(plan_two_parts(1, 1000), None);
+        let (f, s) = plan_two_parts(2, 1000).unwrap();
+        assert_eq!((f, s), (1, 1));
     }
 }

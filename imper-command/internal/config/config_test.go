@@ -49,13 +49,16 @@ func TestEnvOverrideTimeout(t *testing.T) {
 const (
 	circleSepolia = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 	x402janaAddr  = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
+	wethSepolia   = "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73"
+	wethOne       = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"
+	wethLookalike = "0x1bdc540dEB9Ed1fA29964DeEcCc524A8f5e2198e"
 )
 
 func tok(chain uint64, addr, sym string, dec uint8) AllowedToken {
 	return AllowedToken{ChainID: chain, Address: addr, Symbol: sym, Decimals: dec}
 }
 
-func TestDefaultAllowlistIsCircleUSDCAndX402JANA(t *testing.T) {
+func TestDefaultAllowlistIsCircleUSDCX402JANAAndWETH(t *testing.T) {
 	c := Default()
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
@@ -65,6 +68,15 @@ func TestDefaultAllowlistIsCircleUSDCAndX402JANA(t *testing.T) {
 	}
 	if !c.TokenAllowed(421614, x402janaAddr) {
 		t.Fatal("x402JANA must be allowed by default on Sepolia")
+	}
+	if !c.TokenAllowed(421614, wethSepolia) {
+		t.Fatal("official Sepolia WETH must be allowed by default")
+	}
+	if !c.TokenAllowed(42161, wethOne) {
+		t.Fatal("inert mainnet WETH stays on the list")
+	}
+	if c.TokenAllowed(421614, wethLookalike) {
+		t.Fatal("unofficial WETH look-alike must not be allowlisted")
 	}
 	if c.TokenAllowed(42161, x402janaAddr) {
 		t.Fatal("no mainnet x402JANA entry")
@@ -109,7 +121,9 @@ func TestAllowlistValidationRefusesBadEntries(t *testing.T) {
 		"empty":                    {},
 		"bad address":              {usdc, tok(421614, "0x1234", "BAD", 6)},
 		"zero address":             {usdc, tok(421614, "0x0000000000000000000000000000000000000000", "ZERO", 6)},
-		"non-6 decimals":           {usdc, tok(421614, x402janaAddr, "x402JANA", 18)},
+		"decimals over 18":         {usdc, tok(421614, x402janaAddr, "x402JANA", 19)},
+		"look-alike called WETH":   {usdc, tok(421614, wethLookalike, "WETH", 18)},
+		"official WETH other name": {usdc, tok(421614, wethSepolia, "WRAPPED", 18)},
 		"unsupported chain":        {usdc, tok(1, x402janaAddr, "x402JANA", 6)},
 		"look-alike called USDC":   {usdc, tok(421614, x402janaAddr, "USDC", 6)},
 		"lowercase usdc lookalike": {usdc, tok(421614, x402janaAddr, "usdc", 6)},
@@ -126,8 +140,8 @@ func TestAllowlistValidationRefusesBadEntries(t *testing.T) {
 		}
 	}
 	c := Default()
-	c.AllowedTokens = []AllowedToken{usdc, tok(421614, x402janaAddr, "x402JANA", 6)}
+	c.AllowedTokens = []AllowedToken{usdc, tok(421614, x402janaAddr, "x402JANA", 6), tok(421614, wethSepolia, "WETH", 18)}
 	if err := c.Validate(); err != nil {
-		t.Fatalf("USDC + x402JANA must be valid: %v", err)
+		t.Fatalf("USDC + x402JANA + WETH must be valid: %v", err)
 	}
 }

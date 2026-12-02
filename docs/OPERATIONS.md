@@ -82,7 +82,8 @@ explicit go, on Arbitrum Sepolia (421614) only.
 3. `.env` (never committed): `ARB_SEPOLIA_RPC_URL`, `JANUS_SIGNER_PRIVATE_KEY` (the payer key),
    `JANA_PAYER_ADDRESS` (its address), `USDC_CONTRACT_ADDRESS` (Circle's Sepolia USDC),
    `MOCK_SELLER_PAY_TO` (the merchant address). Use a fresh `JANUS_DB_PATH`.
-4. Read-only first: `janus-vault probe` (chain 421614, USDC code present, decimals 6, tip) and the
+4. Read-only first: `janus-vault probe` (chain 421614, USDC/x402JANA/WETH code present, decimals
+   6 or 18 as listed, tip) and the
    three stress scripts with the RPC set. All must pass.
 5. With her go: start JANUS with `JANUS_SETTLEMENT_ENABLED=true` and NO `JANUS_MOCK_CHAIN`, then
    the mock seller, IMPER, and one JANA query (e.g. "buy traffic data under 0.10 USDC").
@@ -92,24 +93,43 @@ explicit go, on Arbitrum Sepolia (421614) only.
    (expect no `submitted`/`reserved` rows).
 
 ## Token allowlist (testnet)
-The default allowlist is **Circle USDC** and the **x402JANA** test token on Arbitrum Sepolia
-(`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`).
-There is no mainnet x402JANA entry (mainnet USDC is listed but inert unless `allow_mainnet` is on).
-Pick the token in JANA with `JANA_TOKEN_SYMBOL=x402JANA` (or leave the default path on USDC via
-`USDC_CONTRACT_ADDRESS`). The payer must hold that token, and the seller must quote it as its `asset`.
+The default allowlist is **Circle USDC**, the **x402JANA** test token, and official **WETH** on
+Arbitrum Sepolia (`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`,
+`0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`, `0x980B62Da83eFf3D4576C647993b0c1D7faf17c73`).
+There is no mainnet x402JANA entry. Mainnet USDC and official Arbitrum One WETH
+(`0x82aF49447D8a07e3bd95BD0d56f35241523fBab1`) are listed but inert unless `allow_mainnet` is on.
+Pick the token in JANA with `JANA_TOKEN_SYMBOL=x402JANA` or `WETH` (or leave the default path on
+USDC via `USDC_CONTRACT_ADDRESS`). The payer must hold that token, and the seller must quote it as
+its `asset`. Amounts are exact integer base units of that token (wei for WETH). Trailing zeros may
+be stripped for *display* only; the real path never trims 18 decimals to 6 (see
+`docs/TRIM18-EXPERIMENT.md`).
 
-EIP-712 domains (for EIP-3009 `transferWithAuthorization`; settlement today still signs an ERC-20
-`transfer`): USDC is name `"USD Coin"` version `"2"`; x402JANA is name `"x402JANA"` version `"1"`.
-`janus-vault probe` re-checks each token's code, decimals and on-chain `DOMAIN_SEPARATOR` against
-those values. A swapped domain is refused at startup.
+Settlement is a payer-signed ERC-20 `transfer` for every token. WETH has no EIP-3009:
+`eip3009 = false`, the EIP-3009 helper refuses it, and `janus-vault probe` skips
+`DOMAIN_SEPARATOR` for that token. Any future x402-exact 3009 path must fail closed for a non-3009
+token rather than reuse another token's domain.
+
+EIP-712 domains (optional 3009 helper only): USDC is name `"USD Coin"` version `"2"`; x402JANA is
+name `"x402JANA"` version `"1"`. `janus-vault probe` re-checks each EIP-3009 token's code, decimals
+and on-chain `DOMAIN_SEPARATOR` against those values. A swapped domain is refused at startup.
+
+Wire amounts stay `uint64` (max ≈ 18.45 ETH at 18 decimals). The ledger stores amounts as SQLite
+INTEGER (`i64`, max ≈ 9.22 ETH). Official WETH caps are 1 ETH/tx and 5 ETH/day, both within `i64`.
+Caps are per token, in that token's base units. A non-6-dec token must set them explicitly.
+
+**Ledger upgrade:** daily spend moves to `daily_spend_token (day, token, units)`. The older
+`daily_spend` table is left unused (it mixed every token's units). Opening an older file therefore
+resets the daily counter once; in-flight parts still release correctly (legacy rows with an empty
+token column do not decrement the new table).
 
 To add another token (testnet only):
-1. JANUS: add it as `[[allowed_tokens]]` in `janus.toml`, **and re-list USDC and x402JANA** (a list
-   REPLACES the default). Set `eip712_name` and `eip712_version` to the contract's EIP-712 domain.
-   Restart JANUS. A bad entry stops it at startup.
+1. JANUS: add it as `[[allowed_tokens]]` in `janus.toml`, **and re-list the defaults you want to
+   keep** (a list REPLACES the default). For an EIP-3009 token set `eip712_name` and
+   `eip712_version`. For a non-3009 token set `eip3009 = false`. A non-6-dec token must also set
+   `max_per_tx_units` and `max_daily_units` in its base units (≤ `i64::MAX`). Restart JANUS. A bad
+   entry stops it at startup.
 2. IMPER: set `allowed_tokens` in `hermes.json` to the same list (early filter; JANUS stays the authority).
 3. JANA: write the same list to a JSON file and set `JANA_TOKENS_FILE` (plus `JANA_TOKEN_SYMBOL` to pick it).
-4. Check read-only: `janus-vault probe` reports code, decimals and EIP-712 domain match for every listed token.
-Limits: `max_per_tx_units` and `max_daily_units` are 6-decimal base units shared by every token (the
-daily ledger is not per token), which is why only 6-decimal tokens are accepted. Remove the entry and
-restart to revoke a token; nothing else changes.
+4. Check read-only: `janus-vault probe` reports code and decimals for every listed token, and an
+   EIP-712 domain match for every EIP-3009 token.
+Remove the entry and restart to revoke a token; nothing else changes.

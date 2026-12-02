@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# TOKEN ALLOWLIST: default accepts Circle USDC and x402JANA on Arbitrum Sepolia; unknown tokens are
+# TOKEN ALLOWLIST: default accepts Circle USDC, x402JANA, and official WETH on Arbitrum Sepolia; unknown tokens are
 # always refused with TOKEN_NOT_ALLOWLISTED; every other check still applies to an allowlisted token.
 # Columns: case | expected (mock chain) | expected (real Arbitrum Sepolia, read-only)
 # Real mode reads the deployed x402JANA contract (code + decimals). The test payer holds none of it,
 # so real-mode passes end at the balance check. Nothing is ever sent.
 source "$(dirname "$0")/lib/common.sh"
 echo "== allowlist_test (JANUS: $JANUS_BIN)"
-echo "-- default config (Circle USDC + x402JANA)"
+echo "-- default config (Circle USDC + x402JANA + official WETH)"
 # Lumina: a verified, not-sent check is the Perfect Trade up to the vault, then the Void.
 HONEST='S ↑ ◇ ↔ ⊛ ∅'
 run_case control_honest             VERIFIED_NOT_SENT              ANY "$HONEST"
 # x402JANA is now a default token. Real mode: the test payer holds none, so the chain ends at the balance check.
 run_case x402_on_default_config     VERIFIED_NOT_SENT              ONCHAIN_INSUFFICIENT_TOKEN
 run_case unknown_token_decree       TOKEN_NOT_ALLOWLISTED          same "S ↓ ×"
+# Official 18-dec WETH: exact wei (1 wei, 80_000 wei, 1 ETH). Real mode: the default probe payer
+# holds a little official Sepolia WETH (enough for 1 wei / 80_000 wei, not 1 ETH), so the small
+# amounts verify (settlement still off) and 1 ETH ends at the balance check.
+run_case weth_on_default_config     VERIFIED_NOT_SENT              ANY
+run_case weth_one_wei               VERIFIED_NOT_SENT              ANY
+run_case weth_one_eth               VERIFIED_NOT_SENT              ONCHAIN_INSUFFICIENT_TOKEN
+run_case weth_lookalike             TOKEN_NOT_ALLOWLISTED          same
 echo "-- config with x402JANA listed explicitly (still works; setting the list replaces the default)"
 CHECK_CFG="$ROOT/janus-vault/tests/fixtures/janus-check-x402.toml"
 run_case control_honest                  VERIFIED_NOT_SENT              ANY

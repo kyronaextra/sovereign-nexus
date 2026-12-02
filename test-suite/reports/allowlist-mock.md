@@ -1,4 +1,4 @@
-# allowlist — 2026-12-02 06:00 PST
+# allowlist — 2026-12-02 06:56 PST
 
 Mode: mock chain. Nothing sent.
 
@@ -7,6 +7,10 @@ Mode: mock chain. Nothing sent.
 | mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | x402_on_default_config | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | weth_on_default_config | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | weth_one_wei | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | weth_one_eth | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | weth_lookalike | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
 | mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | x402_allowlisted | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | x402_unknown_still_refused | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
@@ -19,4 +23,4 @@ Mode: mock chain. Nothing sent.
 | mock | x402_usdc_rich_but_no_x402 | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | S ↑ ◇ ↓↔ × | PASS |
 | mock | x402_ghost_balance | GHOST_BALANCE | GHOST_BALANCE | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
 
-**PASS 14 / FAIL 0 / SKIP 0**
+**PASS 18 / FAIL 0 / SKIP 0**

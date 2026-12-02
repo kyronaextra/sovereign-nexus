@@ -14,16 +14,19 @@ tls_client_ca_path = ""
 allowed_chain_ids = [421614]
 allow_mainnet = false
 
-# Token allowlist: with nothing set, JANUS pays Circle USDC and the x402JANA test token on
-# Arbitrum Sepolia (plus inert mainnet USDC). There is no mainnet x402JANA entry. Code, decimals
-# and the EIP-712 domain are re-checked on chain. Any other token is rejected (TOKEN_NOT_ALLOWLISTED).
+# Token allowlist: with nothing set, JANUS pays Circle USDC, the x402JANA test token, and official
+# WETH on Arbitrum Sepolia (plus inert mainnet USDC and WETH). There is no mainnet x402JANA entry.
+# Code and decimals are re-checked on chain; EIP-712 DOMAIN_SEPARATOR is checked only for EIP-3009
+# tokens (WETH has none). Any other token is rejected (TOKEN_NOT_ALLOWLISTED).
 # See the [[allowed_tokens]] notes at the END of this file if you need to change the list.
 
 merchant_deny_list = []
 # Merchants must be plain addresses (EOAs). List contract merchants here only if you trust them.
 merchant_contract_allowlist = []
 
-# USDC base units (6 decimals): 1_000_000 = 1 USDC
+# Fallback caps for 6-dec tokens that omit a per-token cap (1 USDC / 5 USDC). Official WETH
+# uses its own caps in wei (1 ETH / 5 ETH). Daily spend is per token. Amounts stay exact
+# integer base units; 18-dec is never trimmed to 6 (see docs/TRIM18-EXPERIMENT.md).
 max_per_tx_units = 1000000
 max_daily_units  = 5000000
 
@@ -84,15 +87,19 @@ prune_interval_secs = 300
 
 # ---------------------------------------------------------------------------------------------
 # Approved tokens. Leave this section out and JANUS uses the built-in default (Circle USDC +
-# x402JANA on Arbitrum Sepolia, plus inert mainnet USDC). If you add ANY [[allowed_tokens]] entry
-# the list REPLACES the default, so list both again to keep them.
-# Rules (all fail closed at startup): chain 421614 (42161 only with allow_mainnet); decimals must be 6
-# (spend limits above are in 6-decimal units); the symbol "USDC" is reserved for Circle's contract;
-# no duplicate address or symbol; built-in tokens have fixed EIP-712 domains (USDC = "USD Coin"/"2",
-# x402JANA = "x402JANA"/"1") and any other token must set eip712_name + eip712_version.
-# Code, decimals and DOMAIN_SEPARATOR are re-checked on chain (`janus-vault probe`).
+# x402JANA + official WETH on Arbitrum Sepolia, plus inert mainnet USDC and WETH). If you add ANY
+# [[allowed_tokens]] entry the list REPLACES the default, so re-list the tokens you want to keep.
+# Rules (all fail closed at startup): chain 421614 (42161 only with allow_mainnet); decimals 0..=18
+# (exact integer base units; 18-dec is not trimmed to 6); a non-6-dec token must set
+# max_per_tx_units and max_daily_units in that token's base units (<= i64::MAX); the symbol "USDC"
+# is reserved for Circle and "WETH" for the official Arbitrum WETH contracts; no duplicate address
+# or symbol; EIP-3009 tokens have fixed or required EIP-712 domains (USDC = "USD Coin"/"2",
+# x402JANA = "x402JANA"/"1"); set eip3009 = false for tokens like WETH (no domain required).
+# Settlement is always a payer-signed ERC-20 transfer. The EIP-3009 helper refuses non-3009 tokens.
+# Code and decimals are re-checked on chain; DOMAIN_SEPARATOR is checked only when eip3009 is true
+# (`janus-vault probe`).
 #
-# Example: an extra token next to the defaults (testnet only):
+# Example: keep the defaults including official Sepolia WETH (testnet only):
 #
 # [[allowed_tokens]]
 # chain_id = 421614
@@ -109,3 +116,12 @@ prune_interval_secs = 300
 # decimals = 6
 # eip712_name = "x402JANA"
 # eip712_version = "1"
+#
+# [[allowed_tokens]]
+# chain_id = 421614
+# address  = "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73"
+# symbol   = "WETH"
+# decimals = 18
+# eip3009 = false
+# max_per_tx_units = 1000000000000000000
+# max_daily_units  = 5000000000000000000

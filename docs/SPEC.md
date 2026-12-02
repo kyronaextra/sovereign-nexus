@@ -4,7 +4,7 @@
 > priority: **Protobuf (shared-proto) and JANUS Symmetry first**, JANA intent layer later.
 > Naming: the Go tier is **IMPER**, also called **HERMES** (same tier; folder `imper-command/`).
 
-Goal: a non-custodial agent system that buys data/services from other agents and settles an allowlisted token (USDC or x402JANA) on
+Goal: a non-custodial agent system that buys data/services from other agents and settles an allowlisted token (USDC, x402JANA, or official WETH) on
 Arbitrum. Testnet (Arbitrum Sepolia, chain 421614) only until the Symmetry and Mush filters pass
 stress tests and Kyleigh approves mainnet.
 
@@ -40,8 +40,8 @@ stress tests and Kyleigh approves mainnet.
 | # | Check | Reject reason |
 |---|---|---|
 | 1 | `eth_chainId` = decree chain = 421614 (42161 only if `allow_mainnet`) | `ONCHAIN_CHAIN_ID_MISMATCH`; IMPER-reported chain differs → `REPORTED_CHAIN_MISMATCH` |
-| 2 | (chain id, token address) is on JANUS's token allowlist (default: Circle USDC `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and x402JANA `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc` on Arbitrum Sepolia; no mainnet x402JANA); `eth_getCode` non-empty | `TOKEN_NOT_ALLOWLISTED`, `ONCHAIN_TOKEN_NO_CODE` |
-| 3 | `decimals()` = 6 | `ONCHAIN_DECIMALS_MISMATCH` |
+| 2 | (chain id, token address) is on JANUS's token allowlist (default: Circle USDC `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`, x402JANA `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`, and official WETH `0x980B62Da83eFf3D4576C647993b0c1D7faf17c73` on Arbitrum Sepolia; no mainnet x402JANA; inert mainnet USDC and WETH); `eth_getCode` non-empty | `TOKEN_NOT_ALLOWLISTED`, `ONCHAIN_TOKEN_NO_CODE` |
+| 3 | `decimals()` equals the allowlist entry (6 or 18; exact integer base units, never trimmed) | `ONCHAIN_DECIMALS_MISMATCH` |
 | 4 | merchant has no code (unless `merchant_contract_allowlist`) | `ONCHAIN_MERCHANT_IS_CONTRACT` |
 | 5 | payer `balanceOf` ≥ amount; IMPER-reported balance must equal it | `ONCHAIN_INSUFFICIENT_TOKEN`, `GHOST_BALANCE` |
 | 6 | payer ETH ≥ `min_gas_wei` (default 10^13 wei) | `ONCHAIN_INSUFFICIENT_GAS` |
@@ -57,7 +57,7 @@ stress tests and Kyleigh approves mainnet.
 ## 6. Settlement rules
 
 - Non-custodial: JANUS signs only with the user's key from env, and only if that key's address equals the decree's `payer_address`.
-- Only Arbitrum, and only tokens on JANUS's `allowed_tokens` allowlist (default: Circle USDC and x402JANA on Arbitrum Sepolia; 6-decimal tokens only; no mainnet x402JANA; unknown tokens are refused with `TOKEN_NOT_ALLOWLISTED`).
+- Only Arbitrum, and only tokens on JANUS's `allowed_tokens` allowlist (default: Circle USDC, x402JANA, and official WETH on Arbitrum Sepolia; decimals 0..=18 with exact integer base units; per-token caps; no mainnet x402JANA; unknown tokens are refused with `TOKEN_NOT_ALLOWLISTED`). WETH has no EIP-3009; settlement is a payer-signed ERC-20 `transfer`.
 - `settlement_enabled = false` and `allow_mainnet = false` by default; settlement refused on mock/unavailable chains.
 - A payment counts as sent only with a real tx hash; `confirmed` only after a successful receipt. No hash → `not_sent`.
 - Per-tx and daily limits enforced in JANUS (durable SQLite ledger: nonces, per-decree and daily spend, two-part records).

@@ -1,4 +1,4 @@
-"""JANA token allowlist: USDC and x402JANA by default on Sepolia; typed refusal for anything else."""
+"""JANA token allowlist: USDC, x402JANA, and official WETH by default on Sepolia; typed refusal for anything else."""
 import json
 from decimal import Decimal
 
@@ -10,12 +10,17 @@ import w4roman_compiler as w4
 
 CIRCLE = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 X402 = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"  # x402JANA TEST token, Arbitrum Sepolia
+WETH = "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73"
+WETH_ONE = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"
+WETH_LOOKALIKE = "0x1bdc540dEB9Ed1fA29964DeEcCc524A8f5e2198e"
 PAYER = "0x00000000000000000000000000000000000000aa"
 SEPOLIA = 421614
 
 
-def _c():
-    return main.Classification(intent_class="purchase_data", asset="traffic_data", max_price_usdc=Decimal("0.10"), priority="high")
+def _c(**kw):
+    base = dict(intent_class="purchase_data", asset="traffic_data", max_price_usdc=Decimal("0.10"), priority="high")
+    base.update(kw)
+    return main.Classification(**base)
 
 
 def _entry(addr, sym, chain=SEPOLIA, dec=6):
@@ -36,13 +41,17 @@ def with_x402(tmp_path, monkeypatch):
     return f
 
 
-def test_default_allowlist_is_circle_usdc_and_x402jana():
+def test_default_allowlist_is_circle_usdc_x402jana_and_weth():
     toks = ta.load()
-    assert {t.symbol for t in toks if t.chain_id == SEPOLIA} == {"USDC", "x402JANA"}
+    assert {t.symbol for t in toks if t.chain_id == SEPOLIA} == {"USDC", "x402JANA", "WETH"}
     assert ta.find_by_address(toks, SEPOLIA, CIRCLE) is not None
     assert ta.find_by_address(toks, SEPOLIA, X402) is not None
+    w = ta.find_by_address(toks, SEPOLIA, WETH)
+    assert w is not None and w.decimals == 18
+    assert ta.find_by_address(toks, 42161, WETH_ONE) is not None  # inert mainnet WETH
     assert ta.find_by_address(toks, 1, CIRCLE) is None  # bound to its chain id
     assert ta.find_by_address(toks, 42161, X402) is None  # no mainnet x402JANA
+    assert ta.find_by_address(toks, SEPOLIA, WETH_LOOKALIKE) is None
 
 
 def test_unlisted_lookalike_is_still_rejected():
@@ -106,7 +115,9 @@ def test_legacy_env_address_must_be_allowlisted(monkeypatch):
         [],
         [_entry(CIRCLE, "USDC"), _entry("0x1234", "BAD")],
         [_entry(CIRCLE, "USDC"), _entry("0x" + "0" * 40, "ZERO")],
-        [_entry(CIRCLE, "USDC"), _entry(X402, "x402JANA", dec=18)],
+        [_entry(CIRCLE, "USDC"), _entry(X402, "x402JANA", dec=19)],
+        [_entry(CIRCLE, "USDC"), _entry(WETH_LOOKALIKE, "WETH", dec=18)],
+        [_entry(CIRCLE, "USDC"), _entry(WETH, "WRAPPED", dec=18)],
         [_entry(CIRCLE, "USDC"), _entry(X402, "x402JANA", chain=1)],
         [_entry(CIRCLE, "USDC"), _entry(X402, "USDC")],  # look-alike called USDC
         [_entry(CIRCLE, "USDC"), _entry(X402, "usdc")],
@@ -153,3 +164,19 @@ def test_cli_reports_typed_error_and_sends_nothing(monkeypatch, capsys):
     rc = main.main(["buy traffic data under 0.10 USDC", "--dry-run"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 2 and out["error_type"] == "TokenNotAllowlisted"
+
+
+def test_weth_compiles_by_default_with_exact_18_dec_units():
+    d = w4.compile_decree(_c(max_price_usdc=Decimal("1")), token_address=WETH, payer_address=PAYER)
+    assert d.token_address == bytes.fromhex(WETH[2:])
+    assert d.max_price_units == 10**18  # 1 ETH in wei, untrimmed
+    d1 = w4.compile_decree(_c(max_price_usdc=Decimal("0.000000000000000001")), token_symbol="WETH", payer_address=PAYER)
+    assert d1.max_price_units == 1  # 1 wei
+    # extra 19th decimal is refused (not trimmed)
+    with pytest.raises(ValueError, match="at most 18"):
+        w4.compile_decree(_c(max_price_usdc=Decimal("1.0000000000000000001")), token_address=WETH, payer_address=PAYER)
+
+
+def test_six_decimal_amounts_unchanged_next_to_weth():
+    d = w4.compile_decree(_c(), token_address=CIRCLE, payer_address=PAYER)
+    assert d.max_price_units == 100_000

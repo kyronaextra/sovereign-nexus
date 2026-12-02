@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strings"
 
@@ -69,10 +70,17 @@ func PlanParts(cfg config.Config, amount uint64) []uint64 {
 	if cfg.Directives.QualityFloor.Mode != "two_part" || amount < 2 {
 		return []uint64{amount}
 	}
-	first := amount * cfg.Directives.QualityFloor.FirstPartBps / 10000
-	if first == 0 {
-		first = 1
+	// big.Int: amount * bps overflows uint64 at 18-dec sizes (1e18 * 1000).
+	var a, b, tenk, firstBI big.Int
+	a.SetUint64(amount)
+	b.SetUint64(uint64(cfg.Directives.QualityFloor.FirstPartBps))
+	tenk.SetUint64(10000)
+	firstBI.Mul(&a, &b)
+	firstBI.Div(&firstBI, &tenk)
+	if firstBI.Sign() == 0 {
+		firstBI.SetUint64(1)
 	}
+	first := firstBI.Uint64()
 	return []uint64{first, amount - first}
 }
 

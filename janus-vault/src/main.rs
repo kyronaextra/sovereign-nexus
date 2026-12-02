@@ -151,15 +151,23 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
                 for s in specs.iter().filter(|s| s.chain_id == id) {
                     let code = r.code_len(s.address).await?;
                     let dec = r.erc20_decimals(s.address).await?;
-                    let computed = janus_vault::eip3009::Eip712Domain::for_token(s).separator();
-                    let onchain = r.eip712_domain_separator(s.address).await?;
-                    let domain_ok = onchain.is_none_or(|got| got == computed);
+                    // WETH and other non-3009 tokens: skip DOMAIN_SEPARATOR (the helper refuses them).
+                    let domain_ok = if s.eip3009 {
+                        let computed = janus_vault::eip3009::Eip712Domain::for_token(s)
+                            .map_err(|e| janus_vault::chain::ChainError::CallFailed(e.to_string()))?
+                            .separator();
+                        let onchain = r.eip712_domain_separator(s.address).await?;
+                        onchain.is_none_or(|got| got == computed)
+                    } else {
+                        true
+                    };
                     tokens.push(json!({
                         "symbol": s.symbol,
                         "address": format!("{}", s.address),
                         "code_bytes": code,
                         "decimals": dec,
                         "decimals_expected": s.decimals,
+                        "eip3009": s.eip3009,
                         "eip712_name": s.eip712_name,
                         "eip712_version": s.eip712_version,
                         "eip712_domain_matches": domain_ok,

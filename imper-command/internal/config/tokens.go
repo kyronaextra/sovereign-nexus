@@ -13,9 +13,10 @@ import (
 // decimals on chain). IMPER and JANUS are configured separately; if they disagree, the stricter
 // one wins, and a token JANUS refuses can never be paid.
 //
-// The default is Circle USDC and the x402JANA test token on Arbitrum Sepolia (plus inert mainnet
-// USDC). There is no mainnet x402JANA entry. Setting "allowed_tokens" in hermes.json REPLACES the
-// default, so list both again to keep them. The rules mirror janus-vault/src/config.rs.
+// The default is Circle USDC, the x402JANA test token, and official WETH on Arbitrum Sepolia (plus
+// inert mainnet USDC and WETH). There is no mainnet x402JANA entry. Setting "allowed_tokens" in
+// hermes.json REPLACES the default, so re-list the tokens you want to keep. The rules mirror
+// janus-vault/src/config.rs. Amounts stay exact integer base units (18-dec WETH is not trimmed to 6).
 
 // Circle's USDC contracts (developers.circle.com/stablecoins/usdc-contract-addresses).
 const (
@@ -24,7 +25,12 @@ const (
 	USDCArbitrumSepolia     = "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d"
 	USDCArbitrumOne         = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 	X402JANAArbitrumSepolia = "0x4d9b4ea6b9b2e629617dd3309fa90aac6368c6bc"
-	SupportedDecimals       = 6
+	WETHArbitrumSepolia     = "0x980b62da83eff3d4576c647993b0c1d7faf17c73"
+	WETHArbitrumOne         = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+	SupportedDecimals       = 6 // USDC / x402JANA
+	MinDecimals             = 0
+	MaxDecimals             = 18
+	WETHDecimals            = 18
 )
 
 // AllowedToken is one approved token.
@@ -35,14 +41,16 @@ type AllowedToken struct {
 	Decimals uint8  `json:"decimals"`
 }
 
-// DefaultAllowedTokens is Circle USDC and x402JANA on Arbitrum Sepolia, plus Circle USDC on
-// Arbitrum One (the latter is inert: JANUS refuses chain 42161 unless mainnet is explicitly allowed
-// there). There is no mainnet x402JANA entry.
+// DefaultAllowedTokens is Circle USDC, x402JANA, and official WETH on Arbitrum Sepolia, plus
+// Circle USDC and official WETH on Arbitrum One (the latter two are inert: JANUS refuses chain
+// 42161 unless mainnet is explicitly allowed there). There is no mainnet x402JANA entry.
 func DefaultAllowedTokens() []AllowedToken {
 	return []AllowedToken{
 		{ChainID: ArbitrumSepoliaChainID, Address: USDCArbitrumSepolia, Symbol: "USDC", Decimals: SupportedDecimals},
 		{ChainID: ArbitrumSepoliaChainID, Address: X402JANAArbitrumSepolia, Symbol: "x402JANA", Decimals: SupportedDecimals},
+		{ChainID: ArbitrumSepoliaChainID, Address: WETHArbitrumSepolia, Symbol: "WETH", Decimals: WETHDecimals},
 		{ChainID: ArbitrumOneChainID, Address: USDCArbitrumOne, Symbol: "USDC", Decimals: SupportedDecimals},
+		{ChainID: ArbitrumOneChainID, Address: WETHArbitrumOne, Symbol: "WETH", Decimals: WETHDecimals},
 	}
 }
 
@@ -54,6 +62,11 @@ var (
 func isCircle(chainID uint64, addr string) bool {
 	a := strings.ToLower(addr)
 	return (chainID == ArbitrumSepoliaChainID && a == USDCArbitrumSepolia) || (chainID == ArbitrumOneChainID && a == USDCArbitrumOne)
+}
+
+func isOfficialWETH(chainID uint64, addr string) bool {
+	a := strings.ToLower(addr)
+	return (chainID == ArbitrumSepoliaChainID && a == WETHArbitrumSepolia) || (chainID == ArbitrumOneChainID && a == WETHArbitrumOne)
 }
 
 // TokenAllowed reports whether (chain id, token address) is on the allowlist. Address comparison is
@@ -87,12 +100,15 @@ func (c Config) validateTokens() error {
 		if !symbolRe.MatchString(t.Symbol) {
 			return fmt.Errorf("allowed_tokens: bad symbol %q (1-32 chars of A-Z a-z 0-9 . _ -)", t.Symbol)
 		}
-		if t.Decimals != SupportedDecimals {
-			return fmt.Errorf("allowed_tokens: %s has decimals = %d; only %d-decimal tokens are supported", t.Symbol, t.Decimals, SupportedDecimals)
+		if t.Decimals < MinDecimals || t.Decimals > MaxDecimals {
+			return fmt.Errorf("allowed_tokens: %s has decimals = %d; only %d..=%d are supported (exact integer base units; 18-dec is not trimmed to 6)", t.Symbol, t.Decimals, MinDecimals, MaxDecimals)
 		}
 		// "USDC" is reserved for Circle's contract, and Circle's contract keeps that name.
 		if strings.EqualFold(t.Symbol, "USDC") != isCircle(t.ChainID, t.Address) {
 			return fmt.Errorf("allowed_tokens: symbol USDC is reserved for Circle's USDC contract (%s at %s)", t.Symbol, t.Address)
+		}
+		if strings.EqualFold(t.Symbol, "WETH") != isOfficialWETH(t.ChainID, t.Address) {
+			return fmt.Errorf("allowed_tokens: symbol WETH is reserved for the official WETH contract (%s at %s)", t.Symbol, t.Address)
 		}
 		ka := fmt.Sprintf("%d/%s", t.ChainID, strings.ToLower(t.Address))
 		ks := fmt.Sprintf("%d/%s", t.ChainID, strings.ToLower(t.Symbol))

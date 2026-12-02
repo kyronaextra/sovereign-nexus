@@ -1,4 +1,4 @@
-# allowlist — 2026-12-02 06:00 PST
+# allowlist — 2026-12-02 06:57 PST
 
 Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 
@@ -10,6 +10,14 @@ Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 | real | x402_on_default_config | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | S ↑ ◇ ↓↔ × | PASS |
 | mock | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
 | real | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | weth_on_default_config | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| real | weth_on_default_config | ANY | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | weth_one_wei | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| real | weth_one_wei | ANY | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | weth_one_eth | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| real | weth_one_eth | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | S ↑ ◇ ↓↔ × | PASS |
+| mock | weth_lookalike | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| real | weth_lookalike | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
 | mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | real | control_honest | ANY | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | x402_allowlisted | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
@@ -31,4 +39,4 @@ Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 | mock | x402_ghost_balance | GHOST_BALANCE | GHOST_BALANCE | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
 | real | x402_ghost_balance | GHOST_BALANCE | GHOST_BALANCE | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
 
-**PASS 26 / FAIL 0 / SKIP 2**
+**PASS 34 / FAIL 0 / SKIP 2**

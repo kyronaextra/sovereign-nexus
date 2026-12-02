@@ -19,8 +19,12 @@ import nexus_pb2 as pb  # noqa: E402
 
 USDC = "75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 LOOKALIKE = "75faf114eafb1BDbe2F0316DF893fd58CE46AA4e"
-# x402JANA TEST token deployed on Arbitrum Sepolia (testnet only); on the allowlist only via config.
+# x402JANA TEST token deployed on Arbitrum Sepolia (testnet only); now on the default allowlist.
 X402 = "4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
+# Official Arbitrum Sepolia WETH (18 decimals, no EIP-3009).
+WETH = "980B62Da83eFf3D4576C647993b0c1D7faf17c73"
+# Unofficial Sepolia "WETH" look-alike — not on the allowlist.
+WETH_LOOKALIKE = "1bdc540dEB9Ed1fA29964DeEcCc524A8f5e2198e"
 UNKNOWN = "9999999999999999999999999999999999999999"
 MERCHANT = "1111111111111111111111111111111111111111"
 OTHER = "3333333333333333333333333333333333333333"
@@ -89,13 +93,13 @@ class Case:
     def report(self, usdc: int = 5_000_000, nonce: int = 7, chain: int = 421614):
         self.p.reported.CopyFrom(pb.ReportedChainState(chain_id=chain, payer_token_units=usdc, payer_nonce=nonce))
 
-    def use_token(self, tok: str, balance: str = "5000000", code: int = 7088):
+    def use_token(self, tok: str, balance: str = "5000000", code: int = 7088, decimals: int = 6):
         """Switch the decree and every proposal to `tok`, and make the mock chain know it."""
         self.decree.token_address = b20(tok)
         for p in self.proposals:
             p.token_address = b20(tok)
         self.chain["contracts"]["0x" + tok] = code
-        self.chain["decimals"]["0x" + tok] = 6
+        self.chain["decimals"]["0x" + tok] = decimals
         self.chain["token_balances"][f"0x{tok}:0x{self.payer}"] = balance
 
     def set_raw(self, data: bytes, i: int = 0):
@@ -227,6 +231,24 @@ def x402_wrong_chain(c):
     c.use_token(X402)
     c.decree.chain_id = 42161
     c.p.chain_id = 42161
+
+def weth_on_default_config(c):
+    # 80_000 wei is an exact 18-dec amount (not trimmed to 6). Under the 1 ETH cap.
+    c.use_token(WETH, balance=str(2 * 10**18), code=2147, decimals=18)
+
+def weth_one_wei(c):
+    c.use_token(WETH, balance=str(2 * 10**18), code=2147, decimals=18)
+    c.decree.max_price_units = 1
+    c.p.amount_units = c.p.total_amount_units = 1
+
+def weth_one_eth(c):
+    one = 10**18
+    c.use_token(WETH, balance=str(2 * one), code=2147, decimals=18)
+    c.decree.max_price_units = one
+    c.p.amount_units = c.p.total_amount_units = one
+
+def weth_lookalike(c):
+    c.use_token(WETH_LOOKALIKE, balance=str(10**18), code=1000, decimals=18)
 
 
 def main(argv):

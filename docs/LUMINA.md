@@ -65,7 +65,7 @@ Notes:
 - **The Void** is a category Kyleigh did not send. `×` is hers; `∅` (not sent) and `⊘` (expired) are Build Bot's
   proposal for the terminal and absence states.
 - **Stars** are the boolean checks. `check` prints one star per symmetry check in order, `★` passed and `☆`
-  failed, with the token allowlist star drawn as `₿★` / `₿☆` (`glyph_stars`). The default allowlist is Circle USDC and x402JANA on Arbitrum Sepolia; a passed allowlist check on either token draws `₿★`.
+  failed, with the token allowlist star drawn as `₿★` / `₿☆` (`glyph_stars`). The default allowlist is Circle USDC, x402JANA, and official WETH on Arbitrum Sepolia; a passed allowlist check on any of them draws `₿★`.
 - **Not used on purpose**: the hammer-and-sickle glyph (political), and the rest of her palette that no real Nexus behaviour needs yet
   (`☯ ☽ ✰ ♡ ▶ ◀ ♚ ♛ ⛂ ⛃ ⛀ ♦ ♢ ♠ ♤` and the arrows). Candidates for later: `☯` quorum agreement, `☽` reorg window
   closed. A glyph that no code emits is not given a meaning.

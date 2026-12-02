@@ -55,6 +55,21 @@ def test_usdc_units():
         w4.usdc_to_units("0.0000001")
 
 
+def test_to_units_is_exact_for_6_and_18_decimals():
+    assert w4.to_units("0.10", 6) == 100_000
+    assert w4.to_units("1", 18) == 10**18
+    assert w4.to_units("0.000000000000000001", 18) == 1  # 1 wei
+    assert w4.format_units(10**18, 18) == "1"
+    assert w4.format_units(1_100_000_000_000_000_000, 18) == "1.1"  # trailing zeros stripped for display only
+    assert w4.format_units(1, 18) == "0.000000000000000001"
+    with pytest.raises(ValueError, match="at most 18"):
+        w4.to_units("0.1234567890123456789", 18)  # 19th digit
+    with pytest.raises(ValueError, match="i64"):
+        w4.to_units("10", 18)  # 10 ETH in wei exceeds i64::MAX
+    with pytest.raises(ValueError):
+        w4.to_units("1", 19)
+
+
 def test_decree_fields_are_typed_and_carry_no_free_text():
     d = w4.compile_decree(_c(), token_address=USDC, payer_address=PAYER, now=1000, decree_id=b"\x01" * 16)
     assert d.version == 1 and d.max_price_units == 100_000 and d.chain_id == 421614 and d.expires_at_unix == 1600

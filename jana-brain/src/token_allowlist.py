@@ -5,15 +5,17 @@ compile a decree for a token that is not on its list (typed `TokenNotAllowlisted
 leaves the building. IMPER pre-filters with its own list and JANUS is the authority (it also checks
 code and decimals on chain). The three lists are configured separately; the strictest one wins.
 
-Default: Circle USDC and the x402JANA test token on Arbitrum Sepolia (plus inert mainnet USDC).
-There is no mainnet x402JANA entry. To change the list, point `JANA_TOKENS_FILE` at a JSON list.
-A file REPLACES the default, so list USDC and x402JANA again to keep them:
+Default: Circle USDC, the x402JANA test token, and official WETH on Arbitrum Sepolia (plus inert
+mainnet USDC and WETH). There is no mainnet x402JANA entry. To change the list, point
+`JANA_TOKENS_FILE` at a JSON list. A file REPLACES the default, so re-list the tokens you want to keep.
 
     [{"chain_id": 421614, "address": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", "symbol": "USDC", "decimals": 6},
-     {"chain_id": 421614, "address": "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc", "symbol": "x402JANA", "decimals": 6}]
+     {"chain_id": 421614, "address": "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc", "symbol": "x402JANA", "decimals": 6},
+     {"chain_id": 421614, "address": "0x980B62Da83eFf3D4576C647993b0c1D7faf17c73", "symbol": "WETH", "decimals": 18}]
 
-Rules (same as JANUS and IMPER): chain 421614 or 42161; 20-byte address; decimals must be 6; the
-symbol USDC is reserved for Circle's contract; no duplicate address or symbol per chain.
+Rules (same as JANUS and IMPER): chain 421614 or 42161; 20-byte address; decimals in 0..=18 (exact
+integer base units; 18-dec is never trimmed to 6); the symbol USDC is reserved for Circle's contract
+and WETH for the official Arbitrum WETH contracts; no duplicate address or symbol per chain.
 """
 from __future__ import annotations
 
@@ -25,7 +27,15 @@ from pathlib import Path
 
 ARBITRUM_SEPOLIA_CHAIN_ID = 421614
 ARBITRUM_ONE_CHAIN_ID = 42161
-SUPPORTED_DECIMALS = 6
+SUPPORTED_DECIMALS = 6  # USDC / x402JANA
+MIN_DECIMALS = 0
+MAX_DECIMALS = 18
+WETH_DECIMALS = 18
+# Official Arbitrum WETH (Sepolia is live on the default list; One is inert unless JANUS allow_mainnet).
+OFFICIAL_WETH = {
+    ARBITRUM_SEPOLIA_CHAIN_ID: "0x980b62da83eff3d4576c647993b0c1d7faf17c73",
+    ARBITRUM_ONE_CHAIN_ID: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+}
 
 CIRCLE_USDC = {
     ARBITRUM_SEPOLIA_CHAIN_ID: "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d",
@@ -55,8 +65,10 @@ class Token:
 
 
 def _parse(entry: dict) -> Token:
-    if not isinstance(entry, dict) or set(entry) != {"chain_id", "address", "symbol", "decimals"}:
-        raise AllowlistConfigError("each token needs exactly chain_id, address, symbol, decimals")
+    required = {"chain_id", "address", "symbol", "decimals"}
+    optional = {"eip3009", "max_per_tx_units", "max_daily_units"}
+    if not isinstance(entry, dict) or not required <= set(entry) or set(entry) - required - optional:
+        raise AllowlistConfigError("each token needs chain_id, address, symbol, decimals (optional: eip3009, max_per_tx_units, max_daily_units)")
     chain_id, addr, sym, dec = entry["chain_id"], entry["address"], entry["symbol"], entry["decimals"]
     if isinstance(chain_id, bool) or chain_id not in (ARBITRUM_SEPOLIA_CHAIN_ID, ARBITRUM_ONE_CHAIN_ID):
         raise AllowlistConfigError(f"{sym}: chain {chain_id} is not supported (Arbitrum only)")
@@ -64,8 +76,8 @@ def _parse(entry: dict) -> Token:
         raise AllowlistConfigError(f"bad address {addr!r}")
     if not isinstance(sym, str) or not _SYMBOL.match(sym):
         raise AllowlistConfigError(f"bad symbol {sym!r}")
-    if isinstance(dec, bool) or dec != SUPPORTED_DECIMALS:
-        raise AllowlistConfigError(f"{sym}: decimals {dec!r} unsupported (only {SUPPORTED_DECIMALS})")
+    if isinstance(dec, bool) or not isinstance(dec, int) or dec < MIN_DECIMALS or dec > MAX_DECIMALS:
+        raise AllowlistConfigError(f"{sym}: decimals {dec!r} unsupported (only {MIN_DECIMALS}..={MAX_DECIMALS}; 18-dec is not trimmed to 6)")
     return Token(chain_id, addr.lower(), sym, dec)
 
 
@@ -77,6 +89,9 @@ def validate(tokens: list[Token]) -> list[Token]:
         circle = CIRCLE_USDC.get(t.chain_id) == t.address
         if (t.symbol.lower() == "usdc") != circle:
             raise AllowlistConfigError(f"symbol USDC is reserved for Circle's USDC contract ({t.symbol} at {t.address})")
+        official_weth = OFFICIAL_WETH.get(t.chain_id) == t.address
+        if (t.symbol.lower() == "weth") != official_weth:
+            raise AllowlistConfigError(f"symbol WETH is reserved for the official WETH contract ({t.symbol} at {t.address})")
         if (t.chain_id, t.address) in seen_addr:
             raise AllowlistConfigError(f"{t.address} listed twice for chain {t.chain_id}")
         if (t.chain_id, t.symbol.lower()) in seen_sym:
@@ -89,11 +104,12 @@ def validate(tokens: list[Token]) -> list[Token]:
 def default_tokens() -> list[Token]:
     toks = [Token(cid, addr, "USDC", SUPPORTED_DECIMALS) for cid, addr in CIRCLE_USDC.items()]
     toks.append(Token(ARBITRUM_SEPOLIA_CHAIN_ID, X402JANA_SEPOLIA, "x402JANA", SUPPORTED_DECIMALS))
+    toks.extend(Token(cid, addr, "WETH", WETH_DECIMALS) for cid, addr in OFFICIAL_WETH.items())
     return toks
 
 
 def load(path: str | os.PathLike | None = None) -> list[Token]:
-    """The allowlist: `path` (or $JANA_TOKENS_FILE) if set, else USDC + x402JANA on Sepolia."""
+    """The allowlist: `path` (or $JANA_TOKENS_FILE) if set, else USDC + x402JANA + official WETH."""
     path = path or os.environ.get("JANA_TOKENS_FILE", "")
     if not path:
         return default_tokens()

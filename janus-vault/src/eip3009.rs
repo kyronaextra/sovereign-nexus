@@ -6,6 +6,8 @@
 //!
 //! * Circle USDC: name `"USD Coin"`, version `"2"` (the contract's `version()` / domain).
 //! * x402JANA:    name `"x402JANA"`, version `"1"` (the contract's `eip712Domain()`).
+//! * Official WETH is **not** EIP-3009: [`Eip712Domain::for_token`] refuses it. Any future
+//!   x402-exact 3009 path must fail closed for a non-3009 token rather than reuse another domain.
 //!
 //! Using USDC's domain for x402JANA (or the other way around) would produce a digest the token
 //! would reject. Nothing here is a credential; the domains are public on-chain values.
@@ -37,8 +39,18 @@ pub struct Eip712Domain {
 impl Eip712Domain {
     /// The domain of an allowlisted token. Name and version come from the allowlist entry
     /// (filled in for the built-in tokens; required for any other).
-    pub fn for_token(spec: &TokenSpec) -> Self {
-        Self { name: spec.eip712_name.clone(), version: spec.eip712_version.clone(), chain_id: spec.chain_id, verifying_contract: spec.address }
+    /// Build the token's EIP-712 domain. Refuses a token that is not marked EIP-3009 (e.g. WETH)
+    /// so a USDC/x402JANA domain cannot be applied silently. JANUS settlement itself is a
+    /// payer-signed ERC-20 `transfer` and does not require 3009; this helper is only for a future
+    /// or optional 3009 path, which must fail closed for WETH.
+    pub fn for_token(spec: &TokenSpec) -> Result<Self, &'static str> {
+        if !spec.eip3009 {
+            return Err("token does not support EIP-3009; JANUS settles this token with a payer-signed ERC-20 transfer");
+        }
+        if spec.eip712_name.is_empty() || spec.eip712_version.is_empty() {
+            return Err("EIP-3009 token is missing its EIP-712 domain");
+        }
+        Ok(Self { name: spec.eip712_name.clone(), version: spec.eip712_version.clone(), chain_id: spec.chain_id, verifying_contract: spec.address })
     }
 
     /// EIP-712 `DOMAIN_SEPARATOR`: `keccak256(abi.encode(typehash, keccak256(name), keccak256(version), chainId, verifyingContract))`.
@@ -119,8 +131,8 @@ mod tests {
     #[test]
     fn domain_separators_differ_and_a_swapped_domain_does_not_match() {
         let (usdc, x402) = specs();
-        let usdc_d = Eip712Domain::for_token(&usdc);
-        let x402_d = Eip712Domain::for_token(&x402);
+        let usdc_d = Eip712Domain::for_token(&usdc).expect("USDC is EIP-3009");
+        let x402_d = Eip712Domain::for_token(&x402).expect("x402JANA is EIP-3009");
         assert_ne!(usdc_d.separator(), x402_d.separator());
         // The classic foot-gun: sign x402JANA under USDC's name/version, or under the token symbol
         // and version "1" as if every token were the same. Neither matches the real x402JANA domain.
@@ -142,13 +154,27 @@ mod tests {
             valid_before: U256::from(4_102_444_800u64),
             nonce: B256::from([0x11u8; 32]),
         };
-        let usdc_digest = auth.digest(&Eip712Domain::for_token(&usdc));
-        let x402_digest = auth.digest(&Eip712Domain::for_token(&x402));
+        let usdc_digest = auth.digest(&Eip712Domain::for_token(&usdc).expect("USDC is EIP-3009"));
+        let x402_digest = auth.digest(&Eip712Domain::for_token(&x402).expect("x402JANA is EIP-3009"));
         assert_ne!(usdc_digest, x402_digest, "the same authorization must not verify under the other token's domain");
         // typehash is the well-known EIP-3009 one (same on both contracts)
         assert_eq!(
             transfer_with_authorization_typehash(),
             keccak256(b"TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)")
         );
+    }
+
+    #[test]
+    fn for_token_refuses_weth_and_any_non_3009_token() {
+        use crate::symmetry::WETH_ARBITRUM_SEPOLIA;
+        let (usdc, _) = specs();
+        let c = JanusConfig::default();
+        let weth = c.allowed_token(421_614, WETH_ARBITRUM_SEPOLIA).expect("default lists official WETH");
+        assert!(!weth.eip3009);
+        let err = Eip712Domain::for_token(&weth).expect_err("WETH must not get an EIP-3009 domain");
+        assert!(err.contains("does not support EIP-3009"), "{err}");
+        let mut broken = usdc;
+        broken.eip712_name.clear();
+        assert!(Eip712Domain::for_token(&broken).is_err());
     }
 }

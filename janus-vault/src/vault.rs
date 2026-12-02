@@ -165,6 +165,7 @@ impl Vault {
         let total_parts = p.total_parts;
         let amount = p.amount_units;
         let total = p.total_amount_units;
+        let token = format!("{:#x}", p.token);
 
         // Round 3 (concurrency): the per-payer lock is held for the whole verify -> settle ->
         // ledger span (fix 1), but the GLOBAL state lock is only held for (a) the ledger snapshot
@@ -175,7 +176,7 @@ impl Vault {
         // CLOSED with LEDGER_UNAVAILABLE (fix 8).
         let view = {
             let st = self.state.lock().await;
-            match st.ledger.snapshot(id.clone(), nonce.clone(), now).await {
+            match st.ledger.snapshot(id.clone(), nonce.clone(), now, token.clone()).await {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = st.ledger.burn_nonce(nonce, deadline, now).await;
@@ -186,7 +187,7 @@ impl Vault {
         let mut verdict = symmetry::verify(decree.as_ref(), &p, &self.cfg, &view, self.chain.as_ref(), now).await;
         let reserve_err = {
             let st = self.state.lock().await;
-            let fresh = match st.ledger.snapshot(id.clone(), nonce.clone(), now).await {
+            let fresh = match st.ledger.snapshot(id.clone(), nonce.clone(), now, token.clone()).await {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = st.ledger.burn_nonce(nonce, deadline, now).await;
@@ -210,7 +211,7 @@ impl Vault {
             if let Ok(vd) = &verdict.outcome {
                 // Record payer + pinned nonce so the reconciler can later prove a lost tx dead.
                 let (payer_hex, tx_nonce) = (format!("{:#x}", vd.payer()), vd.attestation().payer_nonce());
-                if let Err(e) = st.ledger.reserve(id.clone(), part, total_parts, amount, total, deadline, now, payer_hex, tx_nonce).await {
+                if let Err(e) = st.ledger.reserve(id.clone(), part, total_parts, amount, total, deadline, now, payer_hex, tx_nonce, token.clone()).await {
                     reserve_err = Some(e);
                 }
             }
