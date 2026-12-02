@@ -91,15 +91,25 @@ explicit go, on Arbitrum Sepolia (421614) only.
 7. Afterwards: stop JANUS, set settlement back to false, and run `janus-vault ledger-report`
    (expect no `submitted`/`reserved` rows).
 
-## Adding a token to the allowlist (testnet)
-JANUS pays Circle USDC only unless its config says otherwise. To allow the **x402JANA** test token
-(`0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`, Arbitrum Sepolia):
-1. JANUS: add USDC **and** x402JANA as `[[allowed_tokens]]` in `janus.toml` (a list REPLACES the
-   default; example at the end of `config/janus.toml`). Restart JANUS. A bad entry stops it at startup.
+## Token allowlist (testnet)
+The default allowlist is **Circle USDC** and the **x402JANA** test token on Arbitrum Sepolia
+(`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`).
+There is no mainnet x402JANA entry (mainnet USDC is listed but inert unless `allow_mainnet` is on).
+Pick the token in JANA with `JANA_TOKEN_SYMBOL=x402JANA` (or leave the default path on USDC via
+`USDC_CONTRACT_ADDRESS`). The payer must hold that token, and the seller must quote it as its `asset`.
+
+EIP-712 domains (for EIP-3009 `transferWithAuthorization`; settlement today still signs an ERC-20
+`transfer`): USDC is name `"USD Coin"` version `"2"`; x402JANA is name `"x402JANA"` version `"1"`.
+`janus-vault probe` re-checks each token's code, decimals and on-chain `DOMAIN_SEPARATOR` against
+those values. A swapped domain is refused at startup.
+
+To add another token (testnet only):
+1. JANUS: add it as `[[allowed_tokens]]` in `janus.toml`, **and re-list USDC and x402JANA** (a list
+   REPLACES the default). Set `eip712_name` and `eip712_version` to the contract's EIP-712 domain.
+   Restart JANUS. A bad entry stops it at startup.
 2. IMPER: set `allowed_tokens` in `hermes.json` to the same list (early filter; JANUS stays the authority).
-3. JANA: write the same list to a JSON file, set `JANA_TOKENS_FILE` to it and `JANA_TOKEN_SYMBOL=x402JANA`.
-4. The payer needs x402JANA, and the seller must quote x402JANA as its `asset`.
-5. Check read-only: `janus-vault probe --config janus.toml` reports code and decimals for every listed token.
+3. JANA: write the same list to a JSON file and set `JANA_TOKENS_FILE` (plus `JANA_TOKEN_SYMBOL` to pick it).
+4. Check read-only: `janus-vault probe` reports code, decimals and EIP-712 domain match for every listed token.
 Limits: `max_per_tx_units` and `max_daily_units` are 6-decimal base units shared by every token (the
 daily ledger is not per token), which is why only 6-decimal tokens are accepted. Remove the entry and
 restart to revoke a token; nothing else changes.

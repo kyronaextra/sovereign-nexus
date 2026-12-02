@@ -24,7 +24,7 @@ pub struct W4RomanDecree {
     /// 421614 = Arbitrum Sepolia
     #[prost(uint64, tag = "8")]
     pub chain_id: u64,
-    /// exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
+    /// exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC and x402JANA on Arbitrum Sepolia)
     #[prost(bytes = "vec", tag = "9")]
     pub token_address: ::prost::alloc::vec::Vec<u8>,
     /// exactly 20 bytes; the USER-controlled address (non-custodial)

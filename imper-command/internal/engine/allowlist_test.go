@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/config"
 	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/mockseller"
 	pb "github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/nexusv1"
 )
@@ -23,18 +22,14 @@ func decreeFor(t *testing.T, token string) *pb.W4RomanDecree {
 	return d
 }
 
-func withX402() config.Config {
-	c := config.Default()
-	c.AllowedTokens = append(c.AllowedTokens, config.AllowedToken{ChainID: 421614, Address: x402jana, Symbol: "x402JANA", Decimals: 6})
-	return c
-}
+const unknownToken = "0x9999999999999999999999999999999999999999"
 
 // A token that is not on the allowlist is refused with the typed reason BEFORE any seller is called.
 func TestUnlistedTokenIsRefusedBeforeAnySellerIsContacted(t *testing.T) {
-	s, srv := seller(func(s *mockseller.Seller) { s.Token = x402jana })
+	s, srv := seller(func(s *mockseller.Seller) { s.Token = unknownToken })
 	defer srv.Close()
 	v := confirmed()
-	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), decreeFor(t, x402jana))
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), decreeFor(t, unknownToken))
 	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_REJECTED || r.Reason != pb.RejectionReason_TOKEN_NOT_ALLOWLISTED {
 		t.Fatalf("want REJECTED / TOKEN_NOT_ALLOWLISTED, got %+v", r)
 	}
@@ -43,12 +38,12 @@ func TestUnlistedTokenIsRefusedBeforeAnySellerIsContacted(t *testing.T) {
 	}
 }
 
-// Added by config, x402JANA flows end to end, and the proposals carry the x402JANA address.
+// x402JANA is on the default allowlist: it flows end to end, and the proposals carry its address.
 func TestConfiguredTokenFlowsThrough(t *testing.T) {
 	s, srv := seller(func(s *mockseller.Seller) { s.Token = x402jana })
 	defer srv.Close()
 	v := confirmed()
-	r, _ := newEngineCfg(withX402(), v, srv.URL).SubmitDecree(context.Background(), decreeFor(t, x402jana))
+	r, _ := newEngine(v, srv.URL).SubmitDecree(context.Background(), decreeFor(t, x402jana))
 	if r.Status != pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED || r.AmountUnits != 80000 {
 		t.Fatalf("receipt: %+v", r)
 	}
@@ -61,10 +56,10 @@ func TestConfiguredTokenFlowsThrough(t *testing.T) {
 	}
 }
 
-// Adding x402JANA does not open the door to anything else.
+// The default allowlist still refuses unknown tokens.
 func TestConfiguredAllowlistStillRefusesUnknownTokens(t *testing.T) {
 	unknown := "0x9999999999999999999999999999999999999999"
-	r, _ := newEngineCfg(withX402(), confirmed()).SubmitDecree(context.Background(), decreeFor(t, unknown))
+	r, _ := newEngine(confirmed()).SubmitDecree(context.Background(), decreeFor(t, unknown))
 	if r.Reason != pb.RejectionReason_TOKEN_NOT_ALLOWLISTED {
 		t.Fatalf("%+v", r)
 	}
@@ -83,7 +78,7 @@ func TestUSDCStillWorksByDefault(t *testing.T) {
 func TestTokenIsBoundToItsChain(t *testing.T) {
 	d := decreeFor(t, x402jana)
 	d.ChainId = 42161
-	r, _ := newEngineCfg(withX402(), confirmed()).SubmitDecree(context.Background(), d)
+	r, _ := newEngine(confirmed()).SubmitDecree(context.Background(), d)
 	if r.Reason != pb.RejectionReason_TOKEN_NOT_ALLOWLISTED {
 		t.Fatalf("%+v", r)
 	}

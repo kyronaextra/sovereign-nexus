@@ -7,7 +7,7 @@
 //! * [`UnavailableChain`]: used when no RPC is configured, so every proposal fails closed.
 //! * [`MockChain`]: deterministic in-memory chain for unit tests and the stress scripts.
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use alloy::providers::{DynProvider, Provider, ProviderBuilder};
 use alloy::sol;
 use serde::Deserialize;
@@ -21,6 +21,11 @@ sol! {
     interface IERC20Read {
         function decimals() external view returns (uint8);
         function balanceOf(address owner) external view returns (uint256);
+    }
+
+    #[sol(rpc)]
+    interface IEIP712 {
+        function DOMAIN_SEPARATOR() external view returns (bytes32);
     }
 }
 
@@ -127,6 +132,17 @@ impl AlloyChainReader {
     pub fn from_env(var: &str) -> Result<Self, String> {
         let url = std::env::var(var).ok().filter(|v| !v.trim().is_empty()).ok_or_else(|| format!("{var} is not set"))?;
         Self::from_url(&url)
+    }
+
+    /// On-chain `DOMAIN_SEPARATOR()` of an EIP-712 token, if the contract implements it.
+    /// Used by `probe` to check the allowlist's EIP-712 name/version against the live contract.
+    /// A revert (the token has no such function) is `Ok(None)`, not an error.
+    pub async fn eip712_domain_separator(&self, token: Address) -> Result<Option<B256>, ChainError> {
+        let c = IEIP712::new(token, &self.provider);
+        match c.DOMAIN_SEPARATOR().call().await {
+            Ok(sep) => Ok(Some(sep)),
+            Err(_) => Ok(None),
+        }
     }
 }
 

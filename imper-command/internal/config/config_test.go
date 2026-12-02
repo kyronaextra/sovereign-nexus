@@ -55,21 +55,19 @@ func tok(chain uint64, addr, sym string, dec uint8) AllowedToken {
 	return AllowedToken{ChainID: chain, Address: addr, Symbol: sym, Decimals: dec}
 }
 
-func TestDefaultAllowlistIsCircleUSDCOnly(t *testing.T) {
+func TestDefaultAllowlistIsCircleUSDCAndX402JANA(t *testing.T) {
 	c := Default()
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, a := range c.AllowedTokens {
-		if a.Symbol != "USDC" {
-			t.Fatalf("default must be USDC only: %+v", a)
-		}
-	}
 	if !c.TokenAllowed(421614, circleSepolia) || !c.TokenAllowed(421614, "0x75FAF114EAFB1BDBE2F0316DF893FD58CE46AA4D") {
 		t.Fatal("USDC must be allowed (case-insensitive address)")
 	}
-	if c.TokenAllowed(421614, x402janaAddr) {
-		t.Fatal("x402JANA must NOT be allowed by default")
+	if !c.TokenAllowed(421614, x402janaAddr) {
+		t.Fatal("x402JANA must be allowed by default on Sepolia")
+	}
+	if c.TokenAllowed(42161, x402janaAddr) {
+		t.Fatal("no mainnet x402JANA entry")
 	}
 	if c.TokenAllowed(1, circleSepolia) {
 		t.Fatal("token is bound to its chain id")

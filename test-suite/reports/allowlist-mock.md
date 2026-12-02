@@ -1,11 +1,11 @@
-# allowlist — 2026-12-02 05:47 PST
+# allowlist — 2026-12-02 06:00 PST
 
 Mode: mock chain. Nothing sent.
 
 | mode | case | expected | got | glyph trace | result |
 |---|---|---|---|---|---|
 | mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
-| mock | x402_on_default_config | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | x402_on_default_config | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
 | mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
 | mock | x402_allowlisted | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |

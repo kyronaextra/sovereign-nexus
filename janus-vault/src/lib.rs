@@ -68,6 +68,7 @@ pub mod lumina_pb {
 
 pub mod chain;
 pub mod config;
+pub mod eip3009;
 pub mod grpc;
 pub mod ledger;
 pub mod lumina;

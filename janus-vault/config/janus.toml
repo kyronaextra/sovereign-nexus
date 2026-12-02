@@ -14,9 +14,10 @@ tls_client_ca_path = ""
 allowed_chain_ids = [421614]
 allow_mainnet = false
 
-# Token allowlist: see the [[allowed_tokens]] example at the END of this file. With nothing set,
-# JANUS pays Circle's USDC only (Arbitrum Sepolia 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d) and
-# re-checks code + decimals on chain. Any other token is rejected (TOKEN_NOT_ALLOWLISTED).
+# Token allowlist: with nothing set, JANUS pays Circle USDC and the x402JANA test token on
+# Arbitrum Sepolia (plus inert mainnet USDC). There is no mainnet x402JANA entry. Code, decimals
+# and the EIP-712 domain are re-checked on chain. Any other token is rejected (TOKEN_NOT_ALLOWLISTED).
+# See the [[allowed_tokens]] notes at the END of this file if you need to change the list.
 
 merchant_deny_list = []
 # Merchants must be plain addresses (EOAs). List contract merchants here only if you trust them.
@@ -82,22 +83,29 @@ rebroadcast_interval_secs = 60
 prune_interval_secs = 300
 
 # ---------------------------------------------------------------------------------------------
-# Approved tokens. Leave this section out and JANUS accepts Circle USDC only (the built-in default).
-# If you add ANY [[allowed_tokens]] entry the list REPLACES the default, so keep the USDC entry.
+# Approved tokens. Leave this section out and JANUS uses the built-in default (Circle USDC +
+# x402JANA on Arbitrum Sepolia, plus inert mainnet USDC). If you add ANY [[allowed_tokens]] entry
+# the list REPLACES the default, so list both again to keep them.
 # Rules (all fail closed at startup): chain 421614 (42161 only with allow_mainnet); decimals must be 6
 # (spend limits above are in 6-decimal units); the symbol "USDC" is reserved for Circle's contract;
-# no duplicate address or symbol. The address and decimals are re-checked on chain for every payment.
+# no duplicate address or symbol; built-in tokens have fixed EIP-712 domains (USDC = "USD Coin"/"2",
+# x402JANA = "x402JANA"/"1") and any other token must set eip712_name + eip712_version.
+# Code, decimals and DOMAIN_SEPARATOR are re-checked on chain (`janus-vault probe`).
 #
-# Example: allow the x402JANA TEST token (testnet only; add it here and nowhere else):
+# Example: an extra token next to the defaults (testnet only):
 #
 # [[allowed_tokens]]
 # chain_id = 421614
 # address  = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 # symbol   = "USDC"
 # decimals = 6
+# eip712_name = "USD Coin"
+# eip712_version = "2"
 #
 # [[allowed_tokens]]
 # chain_id = 421614
 # address  = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
 # symbol   = "x402JANA"
 # decimals = 6
+# eip712_name = "x402JANA"
+# eip712_version = "1"

@@ -13,16 +13,18 @@ import (
 // decimals on chain). IMPER and JANUS are configured separately; if they disagree, the stricter
 // one wins, and a token JANUS refuses can never be paid.
 //
-// The default is Circle's USDC only. Setting "allowed_tokens" in hermes.json REPLACES the default,
-// so list USDC again to keep it. The rules mirror janus-vault/src/config.rs.
+// The default is Circle USDC and the x402JANA test token on Arbitrum Sepolia (plus inert mainnet
+// USDC). There is no mainnet x402JANA entry. Setting "allowed_tokens" in hermes.json REPLACES the
+// default, so list both again to keep them. The rules mirror janus-vault/src/config.rs.
 
 // Circle's USDC contracts (developers.circle.com/stablecoins/usdc-contract-addresses).
 const (
-	ArbitrumSepoliaChainID = 421614
-	ArbitrumOneChainID     = 42161
-	USDCArbitrumSepolia    = "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d"
-	USDCArbitrumOne        = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
-	SupportedDecimals      = 6
+	ArbitrumSepoliaChainID  = 421614
+	ArbitrumOneChainID      = 42161
+	USDCArbitrumSepolia     = "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d"
+	USDCArbitrumOne         = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+	X402JANAArbitrumSepolia = "0x4d9b4ea6b9b2e629617dd3309fa90aac6368c6bc"
+	SupportedDecimals       = 6
 )
 
 // AllowedToken is one approved token.
@@ -33,11 +35,13 @@ type AllowedToken struct {
 	Decimals uint8  `json:"decimals"`
 }
 
-// DefaultAllowedTokens is Circle USDC on Arbitrum Sepolia and Arbitrum One (the latter is inert:
-// JANUS refuses chain 42161 unless mainnet is explicitly allowed there).
+// DefaultAllowedTokens is Circle USDC and x402JANA on Arbitrum Sepolia, plus Circle USDC on
+// Arbitrum One (the latter is inert: JANUS refuses chain 42161 unless mainnet is explicitly allowed
+// there). There is no mainnet x402JANA entry.
 func DefaultAllowedTokens() []AllowedToken {
 	return []AllowedToken{
 		{ChainID: ArbitrumSepoliaChainID, Address: USDCArbitrumSepolia, Symbol: "USDC", Decimals: SupportedDecimals},
+		{ChainID: ArbitrumSepoliaChainID, Address: X402JANAArbitrumSepolia, Symbol: "x402JANA", Decimals: SupportedDecimals},
 		{ChainID: ArbitrumOneChainID, Address: USDCArbitrumOne, Symbol: "USDC", Decimals: SupportedDecimals},
 	}
 }

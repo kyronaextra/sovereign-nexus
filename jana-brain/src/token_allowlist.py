@@ -5,8 +5,9 @@ compile a decree for a token that is not on its list (typed `TokenNotAllowlisted
 leaves the building. IMPER pre-filters with its own list and JANUS is the authority (it also checks
 code and decimals on chain). The three lists are configured separately; the strictest one wins.
 
-Default: Circle's USDC only. To add a token (for example the x402JANA TEST token), point
-`JANA_TOKENS_FILE` at a JSON list. A file REPLACES the default, so list USDC again to keep it:
+Default: Circle USDC and the x402JANA test token on Arbitrum Sepolia (plus inert mainnet USDC).
+There is no mainnet x402JANA entry. To change the list, point `JANA_TOKENS_FILE` at a JSON list.
+A file REPLACES the default, so list USDC and x402JANA again to keep them:
 
     [{"chain_id": 421614, "address": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", "symbol": "USDC", "decimals": 6},
      {"chain_id": 421614, "address": "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc", "symbol": "x402JANA", "decimals": 6}]
@@ -30,6 +31,8 @@ CIRCLE_USDC = {
     ARBITRUM_SEPOLIA_CHAIN_ID: "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d",
     ARBITRUM_ONE_CHAIN_ID: "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
 }
+# x402JANA test token, Arbitrum Sepolia only (no mainnet entry).
+X402JANA_SEPOLIA = "0x4d9b4ea6b9b2e629617dd3309fa90aac6368c6bc"
 
 _ADDR = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _SYMBOL = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
@@ -84,11 +87,13 @@ def validate(tokens: list[Token]) -> list[Token]:
 
 
 def default_tokens() -> list[Token]:
-    return [Token(cid, addr, "USDC", SUPPORTED_DECIMALS) for cid, addr in CIRCLE_USDC.items()]
+    toks = [Token(cid, addr, "USDC", SUPPORTED_DECIMALS) for cid, addr in CIRCLE_USDC.items()]
+    toks.append(Token(ARBITRUM_SEPOLIA_CHAIN_ID, X402JANA_SEPOLIA, "x402JANA", SUPPORTED_DECIMALS))
+    return toks
 
 
 def load(path: str | os.PathLike | None = None) -> list[Token]:
-    """The allowlist: `path` (or $JANA_TOKENS_FILE) if set, else Circle USDC only."""
+    """The allowlist: `path` (or $JANA_TOKENS_FILE) if set, else USDC + x402JANA on Sepolia."""
     path = path or os.environ.get("JANA_TOKENS_FILE", "")
     if not path:
         return default_tokens()

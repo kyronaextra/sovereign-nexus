@@ -10,7 +10,7 @@
 //     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
 //     (the "Mush" filter at the wire level).
 //   * All token amounts are integer base units of the decree's token. Every token on JANUS's allowlist
-//     (USDC by default; x402JANA only when added by config) has 6 decimals: 0.10 USDC = 100000.
+//     (USDC or x402JANA by default on Arbitrum Sepolia) has 6 decimals: 0.10 USDC = 100000.
 //
 // Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
 // JANUS (Rust vault).
@@ -67,7 +67,7 @@ message W4RomanDecree {
   uint64 max_price_units = 6;      // hard price ceiling, base units of token_address
   int64 expires_at_unix = 7;       // decree void after this time
   uint64 chain_id = 8;             // 421614 = Arbitrum Sepolia
-  bytes token_address = 9;         // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
+  bytes token_address = 9;         // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC and x402JANA on Arbitrum Sepolia)
   bytes payer_address = 10;        // exactly 20 bytes; the USER-controlled address (non-custodial)
   bytes merchant_address = 11;     // empty = not pinned; else exactly 20 bytes and the proposal must match
 }

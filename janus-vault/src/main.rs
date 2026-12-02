@@ -137,7 +137,7 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
     };
     let specs = cfg.token_specs();
     let mut endpoints = vec![];
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: Vec<(u64, String)> = Vec::new(); // (chain id, canonical token fingerprint)
     let mut all_ok = true;
     let mut first_tokens: Option<Vec<serde_json::Value>> = None;
     for env in &envs {
@@ -151,7 +151,20 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
                 for s in specs.iter().filter(|s| s.chain_id == id) {
                     let code = r.code_len(s.address).await?;
                     let dec = r.erc20_decimals(s.address).await?;
-                    tokens.push((s.symbol.clone(), s.address, code, dec, s.decimals));
+                    let computed = janus_vault::eip3009::Eip712Domain::for_token(s).separator();
+                    let onchain = r.eip712_domain_separator(s.address).await?;
+                    let domain_ok = onchain.is_none_or(|got| got == computed);
+                    tokens.push(json!({
+                        "symbol": s.symbol,
+                        "address": format!("{}", s.address),
+                        "code_bytes": code,
+                        "decimals": dec,
+                        "decimals_expected": s.decimals,
+                        "eip712_name": s.eip712_name,
+                        "eip712_version": s.eip712_version,
+                        "eip712_domain_matches": domain_ok,
+                        "ok": code > 0 && dec == s.decimals && domain_ok,
+                    }));
                 }
                 // Round 3: the confirmation-depth / reorg path needs the tip; probe it too.
                 let tip = r.latest_block().await?;
@@ -164,20 +177,16 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
         // Env NAME only; errors are URL-redacted by the chain layer.
         match res {
             Ok((id, tokens, tip)) => {
-                let tj: Vec<_> = tokens
-                    .iter()
-                    .map(|(sym, addr, code, dec, want)| {
-                        json!({"symbol": sym, "address": format!("{addr}"), "code_bytes": code, "decimals": dec, "decimals_expected": want,
-                               "ok": *code > 0 && dec == want})
-                    })
-                    .collect();
-                let token_ok = !tokens.is_empty() && tokens.iter().all(|(_, _, code, dec, want)| *code > 0 && dec == want);
+                let token_ok = !tokens.is_empty() && tokens.iter().all(|t| t["ok"] == true);
                 if !token_ok {
                     all_ok = false;
                 }
-                seen.insert((id, tokens.iter().map(|(s, a, c, d, _)| (s.clone(), *a, *c, *d)).collect::<Vec<_>>()));
-                first_tokens.get_or_insert_with(|| tj.clone());
-                endpoints.push(json!({"env": env, "ok": token_ok, "chain_id": id, "tokens": tj, "latest_block": tip}));
+                let fingerprint = serde_json::to_string(&tokens).unwrap_or_default();
+                if !seen.iter().any(|x| x == &(id, fingerprint.clone())) {
+                    seen.push((id, fingerprint));
+                }
+                first_tokens.get_or_insert_with(|| tokens.clone());
+                endpoints.push(json!({"env": env, "ok": token_ok, "chain_id": id, "tokens": tokens, "latest_block": tip}));
             }
             Err(e) => {
                 all_ok = false;
@@ -186,7 +195,7 @@ async fn probe(args: &[String]) -> Result<(), BoxErr> {
         }
     }
     let agree = all_ok && seen.len() == 1;
-    let first_chain = seen.iter().next().map(|f| f.0);
+    let first_chain = seen.first().map(|f| f.0);
     // Legacy keys for the default USDC entry, kept so existing scripts that read them still work.
     let usdc = first_tokens.as_ref().and_then(|v| v.iter().find(|t| t["symbol"] == "USDC")).cloned();
     println!(

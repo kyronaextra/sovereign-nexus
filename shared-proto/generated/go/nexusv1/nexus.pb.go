@@ -10,7 +10,7 @@
 //     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
 //     (the "Mush" filter at the wire level).
 //   * All token amounts are integer base units of the decree's token. Every token on JANUS's allowlist
-//     (USDC by default; x402JANA only when added by config) has 6 decimals: 0.10 USDC = 100000.
+//     (USDC or x402JANA by default on Arbitrum Sepolia) has 6 decimals: 0.10 USDC = 100000.
 //
 // Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
 // JANUS (Rust vault).
@@ -490,7 +490,7 @@ type W4RomanDecree struct {
 	MaxPriceUnits   uint64                 `protobuf:"varint,6,opt,name=max_price_units,json=maxPriceUnits,proto3" json:"max_price_units,omitempty"`     // hard price ceiling, base units of token_address
 	ExpiresAtUnix   int64                  `protobuf:"varint,7,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`     // decree void after this time
 	ChainId         uint64                 `protobuf:"varint,8,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`                         // 421614 = Arbitrum Sepolia
-	TokenAddress    []byte                 `protobuf:"bytes,9,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`           // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC only)
+	TokenAddress    []byte                 `protobuf:"bytes,9,opt,name=token_address,json=tokenAddress,proto3" json:"token_address,omitempty"`           // exactly 20 bytes; must be on JANUS's token allowlist for chain_id (default: Circle USDC and x402JANA on Arbitrum Sepolia)
 	PayerAddress    []byte                 `protobuf:"bytes,10,opt,name=payer_address,json=payerAddress,proto3" json:"payer_address,omitempty"`          // exactly 20 bytes; the USER-controlled address (non-custodial)
 	MerchantAddress []byte                 `protobuf:"bytes,11,opt,name=merchant_address,json=merchantAddress,proto3" json:"merchant_address,omitempty"` // empty = not pinned; else exactly 20 bytes and the proposal must match
 	unknownFields   protoimpl.UnknownFields

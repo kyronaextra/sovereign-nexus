@@ -3,7 +3,10 @@ use serde::Deserialize;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::symmetry::{USDC_ARBITRUM_ONE, USDC_ARBITRUM_SEPOLIA, USDC_DECIMALS};
+use crate::symmetry::{
+    USDC_ARBITRUM_ONE, USDC_ARBITRUM_SEPOLIA, USDC_DECIMALS, USDC_EIP712_NAME, USDC_EIP712_VERSION, X402JANA_ARBITRUM_SEPOLIA, X402JANA_EIP712_NAME,
+    X402JANA_EIP712_VERSION,
+};
 use crate::{ARBITRUM_ONE_CHAIN_ID, ARBITRUM_SEPOLIA_CHAIN_ID};
 
 /// One approved token, as written in `[[allowed_tokens]]` in the TOML config.
@@ -18,6 +21,14 @@ pub struct AllowedToken {
     pub symbol: String,
     /// Decimals the contract must report on chain. JANUS checks `decimals()` against this value.
     pub decimals: u8,
+    /// EIP-712 domain name used for EIP-3009 (and EIP-2612) signatures. Optional in TOML for the
+    /// built-in tokens (USDC = "USD Coin", x402JANA = "x402JANA"); required for any other token.
+    #[serde(default)]
+    pub eip712_name: String,
+    /// EIP-712 domain version. Optional in TOML for the built-in tokens (USDC = "2", x402JANA = "1");
+    /// required for any other token. Must match the contract; a swapped USDC/x402JANA domain is refused.
+    #[serde(default)]
+    pub eip712_version: String,
 }
 
 /// An [`AllowedToken`] with its address parsed. This is what the verification code uses.
@@ -27,29 +38,77 @@ pub struct TokenSpec {
     pub address: Address,
     pub symbol: String,
     pub decimals: u8,
+    /// EIP-712 domain name (Circle USDC: "USD Coin"; x402JANA: "x402JANA").
+    pub eip712_name: String,
+    /// EIP-712 domain version (Circle USDC: "2"; x402JANA: "1").
+    pub eip712_version: String,
 }
 
 impl AllowedToken {
     fn parse(&self) -> Result<TokenSpec, ConfigError> {
         let address = Address::from_str(self.address.trim()).map_err(|_| ConfigError::Invalid(format!("allowed_tokens: bad address {:?}", self.address)))?;
-        Ok(TokenSpec { chain_id: self.chain_id, address, symbol: self.symbol.trim().to_string(), decimals: self.decimals })
+        let symbol = self.symbol.trim().to_string();
+        let (eip712_name, eip712_version) = resolve_eip712_domain(self.chain_id, address, &self.eip712_name, &self.eip712_version)?;
+        Ok(TokenSpec { chain_id: self.chain_id, address, symbol, decimals: self.decimals, eip712_name, eip712_version })
     }
 }
 
-/// The built-in default allowlist: Circle's USDC on Arbitrum Sepolia and on Arbitrum One. The
-/// Arbitrum One entry is inert unless `allow_mainnet` is on and 42161 is in `allowed_chain_ids`.
+/// One built-in allowlist row. `eip712_*` is the contract's EIP-712 domain (not a secret).
+fn builtin(chain_id: u64, address: Address, symbol: &str, eip712_name: &str, eip712_version: &str) -> AllowedToken {
+    AllowedToken {
+        chain_id,
+        address: address.to_string(),
+        symbol: symbol.into(),
+        decimals: USDC_DECIMALS,
+        eip712_name: eip712_name.into(),
+        eip712_version: eip712_version.into(),
+    }
+}
+
+/// The built-in default allowlist: Circle USDC and the x402JANA test token on Arbitrum Sepolia,
+/// plus Circle USDC on Arbitrum One (inert unless `allow_mainnet` is on and 42161 is in
+/// `allowed_chain_ids`). There is no mainnet x402JANA entry.
 pub fn default_allowed_tokens() -> Vec<AllowedToken> {
     vec![
-        AllowedToken { chain_id: ARBITRUM_SEPOLIA_CHAIN_ID, address: USDC_ARBITRUM_SEPOLIA.to_string(), symbol: "USDC".into(), decimals: USDC_DECIMALS },
-        AllowedToken { chain_id: ARBITRUM_ONE_CHAIN_ID, address: USDC_ARBITRUM_ONE.to_string(), symbol: "USDC".into(), decimals: USDC_DECIMALS },
+        builtin(ARBITRUM_SEPOLIA_CHAIN_ID, USDC_ARBITRUM_SEPOLIA, "USDC", USDC_EIP712_NAME, USDC_EIP712_VERSION),
+        builtin(ARBITRUM_SEPOLIA_CHAIN_ID, X402JANA_ARBITRUM_SEPOLIA, "x402JANA", X402JANA_EIP712_NAME, X402JANA_EIP712_VERSION),
+        builtin(ARBITRUM_ONE_CHAIN_ID, USDC_ARBITRUM_ONE, "USDC", USDC_EIP712_NAME, USDC_EIP712_VERSION),
     ]
+}
+
+/// Well-known EIP-712 domains, keyed by (chain, token address). Verified on-chain (read-only)
+/// against `name()`/`version()` (USDC) and `eip712Domain()` (x402JANA) on 2026-12-02.
+pub fn known_eip712_domain(chain_id: u64, address: Address) -> Option<(&'static str, &'static str)> {
+    match (chain_id, address) {
+        (ARBITRUM_SEPOLIA_CHAIN_ID, a) if a == USDC_ARBITRUM_SEPOLIA => Some((USDC_EIP712_NAME, USDC_EIP712_VERSION)),
+        (ARBITRUM_ONE_CHAIN_ID, a) if a == USDC_ARBITRUM_ONE => Some((USDC_EIP712_NAME, USDC_EIP712_VERSION)),
+        (ARBITRUM_SEPOLIA_CHAIN_ID, a) if a == X402JANA_ARBITRUM_SEPOLIA => Some((X402JANA_EIP712_NAME, X402JANA_EIP712_VERSION)),
+        _ => None,
+    }
+}
+
+fn resolve_eip712_domain(chain_id: u64, address: Address, name: &str, version: &str) -> Result<(String, String), ConfigError> {
+    let name = name.trim();
+    let version = version.trim();
+    let known = known_eip712_domain(chain_id, address);
+    match (name.is_empty(), version.is_empty(), known) {
+        (true, true, Some((n, v))) => Ok((n.into(), v.into())),
+        (true, true, None) => Err(ConfigError::Invalid(
+            "allowed_tokens: eip712_name and eip712_version are required for a token that is not a built-in (so an EIP-3009 signature cannot silently use the wrong domain)".into(),
+        )),
+        (false, false, Some((n, v))) if name != n || version != v => Err(ConfigError::Invalid(format!(
+            "allowed_tokens: EIP-712 domain {name:?} version {version:?} does not match this token's on-chain domain ({n:?} / {v:?})"
+        ))),
+        (false, false, _) => Ok((name.into(), version.into())),
+        _ => Err(ConfigError::Invalid("allowed_tokens: eip712_name and eip712_version must be set together".into())),
+    }
 }
 
 /// JANUS configuration. Loaded from TOML (see `config/janus.toml`), then env overrides.
 /// Secrets are never stored here: only the *names* of the env vars that hold them.
-/// Which tokens JANUS will pay is the `allowed_tokens` allowlist. It defaults to Circle's USDC only;
-/// any other token (for example the x402JANA test token) appears only if the operator adds it to
-/// the config. A token that is not on the list is rejected with `TOKEN_NOT_ALLOWLISTED`.
+/// Which tokens JANUS will pay is the `allowed_tokens` allowlist. It defaults to Circle USDC and
+/// the x402JANA test token on Arbitrum Sepolia (plus inert mainnet USDC). A token that is not on
+/// the list is rejected with `TOKEN_NOT_ALLOWLISTED`. There is no mainnet x402JANA entry.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct JanusConfig {
@@ -70,9 +129,9 @@ pub struct JanusConfig {
     /// Must be explicitly true before Arbitrum One (mainnet) may appear in `allowed_chain_ids`.
     pub allow_mainnet: bool,
     /// Approved tokens (`[[allowed_tokens]]` in TOML). If you set this key it REPLACES the default
-    /// (Circle USDC on Arbitrum Sepolia and One), so list USDC again to keep it. A decree or proposal
-    /// whose (chain id, token address) is not in this list is rejected, and the on-chain check
-    /// requires the contract to have code and `decimals()` equal to the entry's `decimals`.
+    /// (Circle USDC + x402JANA on Arbitrum Sepolia, plus inert mainnet USDC), so list both again to
+    /// keep them. A decree or proposal whose (chain id, token address) is not in this list is rejected,
+    /// and the on-chain check requires the contract to have code and `decimals()` equal to the entry.
     pub allowed_tokens: Vec<AllowedToken>,
     /// Merchant addresses JANUS refuses to pay.
     pub merchant_deny_list: Vec<String>,
@@ -418,11 +477,19 @@ mod tests {
     const X402: &str = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc";
 
     #[test]
-    fn allowed_tokens_default_is_usdc_only_and_valid() {
+    fn allowed_tokens_default_is_usdc_and_x402jana_on_sepolia() {
         let c = JanusConfig::default();
         assert!(c.validate().is_ok());
-        assert!(c.token_specs().iter().all(|t| t.symbol == "USDC"));
-        assert_eq!(c.token_specs().len(), 2);
+        let sepolia: Vec<_> = c.token_specs().into_iter().filter(|t| t.chain_id == 421_614).collect();
+        let symbols: Vec<_> = sepolia.iter().map(|t| t.symbol.as_str()).collect();
+        assert_eq!(symbols, ["USDC", "x402JANA"]);
+        assert!(c.allowed_token(421_614, Address::from_str(X402).unwrap()).is_some());
+        assert!(c.token_specs().iter().any(|t| t.chain_id == 42_161 && t.symbol == "USDC"), "inert mainnet USDC stays");
+        assert!(c.allowed_token(42_161, Address::from_str(X402).unwrap()).is_none(), "no mainnet x402JANA");
+        let x = c.allowed_token(421_614, Address::from_str(X402).unwrap()).unwrap();
+        assert_eq!((x.eip712_name.as_str(), x.eip712_version.as_str()), ("x402JANA", "1"));
+        let u = c.allowed_token(421_614, Address::from_str(CIRCLE).unwrap()).unwrap();
+        assert_eq!((u.eip712_name.as_str(), u.eip712_version.as_str()), ("USD Coin", "2"));
     }
 
     #[test]
@@ -462,8 +529,33 @@ mod tests {
 
     #[test]
     fn allowed_tokens_mainnet_token_needs_allow_mainnet() {
-        let mainnet =
-            format!("allow_mainnet = true\nallowed_chain_ids = [421614, 42161]\n{}{}", tok(421_614, CIRCLE, "USDC", 6), tok(42_161, X402, "x402JANA", 6));
+        // x402JANA is not a built-in on 42161 (no mainnet entry), so the EIP-712 domain must be set.
+        let mainnet = format!(
+            "allow_mainnet = true\nallowed_chain_ids = [421614, 42161]\n{}{}eip712_name = \"x402JANA\"\neip712_version = \"1\"\n",
+            tok(421_614, CIRCLE, "USDC", 6),
+            tok(42_161, X402, "x402JANA", 6)
+        );
         assert!(JanusConfig::from_toml_str(&mainnet).is_ok());
+    }
+
+    #[test]
+    fn eip712_domain_is_required_for_an_unknown_token_and_must_match_known_ones() {
+        let usdc = tok(421_614, CIRCLE, "USDC", 6);
+        let other = "0x5555555555555555555555555555555555555555";
+        assert!(JanusConfig::from_toml_str(&format!("{usdc}{}", tok(421_614, other, "OTHER", 6))).is_err());
+        let with_domain = format!("{usdc}{}eip712_name = \"OTHER\"\neip712_version = \"1\"\n", tok(421_614, other, "OTHER", 6));
+        let c = JanusConfig::from_toml_str(&with_domain).unwrap();
+        let t = c.allowed_token(421_614, Address::from_str(other).unwrap()).unwrap();
+        assert_eq!((t.eip712_name.as_str(), t.eip712_version.as_str()), ("OTHER", "1"));
+        let wrong_usdc = format!("{}eip712_name = \"USDC\"\neip712_version = \"2\"\n", tok(421_614, CIRCLE, "USDC", 6));
+        assert!(JanusConfig::from_toml_str(&wrong_usdc).is_err(), "Circle's domain name is 'USD Coin', not the symbol");
+        let swapped = format!("{}{}eip712_name = \"USD Coin\"\neip712_version = \"2\"\n", usdc, tok(421_614, X402, "x402JANA", 6));
+        assert!(JanusConfig::from_toml_str(&swapped).is_err(), "x402JANA cannot wear USDC's domain");
+        let ok = format!(
+            "{}eip712_name = \"USD Coin\"\neip712_version = \"2\"\n{}eip712_name = \"x402JANA\"\neip712_version = \"1\"\n",
+            tok(421_614, CIRCLE, "USDC", 6),
+            tok(421_614, X402, "x402JANA", 6)
+        );
+        assert!(JanusConfig::from_toml_str(&ok).is_ok());
     }
 }

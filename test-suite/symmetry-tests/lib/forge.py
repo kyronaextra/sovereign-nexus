@@ -198,7 +198,7 @@ def rpc_down_with_rich_report(c):
 
 
 # ------------------------------------------------------------------ token allowlist
-# Default config (USDC only): a decree for x402JANA is refused with the typed reason.
+# Default config now includes x402JANA: a decree for it verifies (real mode: payer holds none).
 def x402_on_default_config(c): c.use_token(X402)
 def unknown_token_decree(c): c.use_token(UNKNOWN)
 # x402JANA config (USDC + x402JANA). Real mode: the payer holds 0 x402JANA, so a clean pass on the

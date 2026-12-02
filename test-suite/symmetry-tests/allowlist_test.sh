@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# TOKEN ALLOWLIST: USDC-only by default; x402JANA (test token) only when JANUS's config adds it;
-# unknown tokens always refused with TOKEN_NOT_ALLOWLISTED; and every other check still applies.
+# TOKEN ALLOWLIST: default accepts Circle USDC and x402JANA on Arbitrum Sepolia; unknown tokens are
+# always refused with TOKEN_NOT_ALLOWLISTED; every other check still applies to an allowlisted token.
 # Columns: case | expected (mock chain) | expected (real Arbitrum Sepolia, read-only)
 # Real mode reads the deployed x402JANA contract (code + decimals). The test payer holds none of it,
 # so real-mode passes end at the balance check. Nothing is ever sent.
 source "$(dirname "$0")/lib/common.sh"
 echo "== allowlist_test (JANUS: $JANUS_BIN)"
-echo "-- default config (Circle USDC only)"
-run_case control_honest             VERIFIED_NOT_SENT              ANY
-run_case x402_on_default_config     TOKEN_NOT_ALLOWLISTED          same
-run_case unknown_token_decree       TOKEN_NOT_ALLOWLISTED          same
-echo "-- config with x402JANA added"
+echo "-- default config (Circle USDC + x402JANA)"
+# Lumina: a verified, not-sent check is the Perfect Trade up to the vault, then the Void.
+HONEST='S ↑ ◇ ↔ ⊛ ∅'
+run_case control_honest             VERIFIED_NOT_SENT              ANY "$HONEST"
+# x402JANA is now a default token. Real mode: the test payer holds none, so the chain ends at the balance check.
+run_case x402_on_default_config     VERIFIED_NOT_SENT              ONCHAIN_INSUFFICIENT_TOKEN
+run_case unknown_token_decree       TOKEN_NOT_ALLOWLISTED          same "S ↓ ×"
+echo "-- config with x402JANA listed explicitly (still works; setting the list replaces the default)"
 CHECK_CFG="$ROOT/janus-vault/tests/fixtures/janus-check-x402.toml"
 run_case control_honest                  VERIFIED_NOT_SENT              ANY
 run_case x402_allowlisted                VERIFIED_NOT_SENT              ONCHAIN_INSUFFICIENT_TOKEN

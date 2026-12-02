@@ -76,7 +76,7 @@ type Config struct {
 	// traffic. The value is read at call time and never logged; IMPER still never signs or sends.
 	RPCURLEnv string `json:"rpc_url_env"`
 	TLS       TLS    `json:"tls"`
-	// AllowedTokens is the pre-filter allowlist (default: Circle USDC only). Setting it replaces the
+	// AllowedTokens is the pre-filter allowlist (default: Circle USDC + x402JANA on Sepolia). Setting it replaces the
 	// default. JANUS keeps its own, authoritative list. See tokens.go.
 	AllowedTokens []AllowedToken `json:"allowed_tokens"`
 }

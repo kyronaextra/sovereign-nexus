@@ -1,4 +1,4 @@
-"""JANA token allowlist: USDC by default, x402JANA only via config, typed refusal for anything else."""
+"""JANA token allowlist: USDC and x402JANA by default on Sepolia; typed refusal for anything else."""
 import json
 from decimal import Decimal
 
@@ -36,12 +36,18 @@ def with_x402(tmp_path, monkeypatch):
     return f
 
 
-def test_default_allowlist_is_circle_usdc_only():
+def test_default_allowlist_is_circle_usdc_and_x402jana():
     toks = ta.load()
-    assert {t.symbol for t in toks} == {"USDC"}
+    assert {t.symbol for t in toks if t.chain_id == SEPOLIA} == {"USDC", "x402JANA"}
     assert ta.find_by_address(toks, SEPOLIA, CIRCLE) is not None
-    assert ta.find_by_address(toks, SEPOLIA, X402) is None
+    assert ta.find_by_address(toks, SEPOLIA, X402) is not None
     assert ta.find_by_address(toks, 1, CIRCLE) is None  # bound to its chain id
+    assert ta.find_by_address(toks, 42161, X402) is None  # no mainnet x402JANA
+
+
+def test_unlisted_lookalike_is_still_rejected():
+    with pytest.raises(w4.TokenNotAllowlisted):
+        w4.compile_decree(_c(), token_address="0x9999999999999999999999999999999999999999", payer_address=PAYER)
 
 
 def test_usdc_compiles_by_default():
@@ -49,11 +55,11 @@ def test_usdc_compiles_by_default():
     assert d.token_address == bytes.fromhex(CIRCLE[2:])
 
 
-def test_x402jana_is_refused_with_typed_error_by_default():
-    with pytest.raises(w4.TokenNotAllowlisted):
-        w4.compile_decree(_c(), token_address=X402, payer_address=PAYER)
-    with pytest.raises(w4.TokenNotAllowlisted):
-        w4.compile_decree(_c(), token_symbol="x402JANA", payer_address=PAYER)
+def test_x402jana_compiles_by_default():
+    d = w4.compile_decree(_c(), token_address=X402, payer_address=PAYER)
+    assert d.token_address == bytes.fromhex(X402[2:]) and d.chain_id == SEPOLIA
+    d2 = w4.compile_decree(_c(), token_symbol="x402JANA", payer_address=PAYER)
+    assert d2.token_address == d.token_address
 
 
 def test_typed_error_is_a_value_error_so_existing_handlers_catch_it():
@@ -87,7 +93,7 @@ def test_token_must_still_be_chosen_explicitly():
 
 
 def test_legacy_env_address_must_be_allowlisted(monkeypatch):
-    monkeypatch.setenv("USDC_CONTRACT_ADDRESS", X402)
+    monkeypatch.setenv("USDC_CONTRACT_ADDRESS", "0x9999999999999999999999999999999999999999")
     with pytest.raises(w4.TokenNotAllowlisted):
         w4.compile_decree(_c(), payer_address=PAYER)
     monkeypatch.setenv("USDC_CONTRACT_ADDRESS", CIRCLE)
@@ -143,7 +149,7 @@ def test_missing_or_garbled_file_fails_closed(tmp_path, monkeypatch):
 
 def test_cli_reports_typed_error_and_sends_nothing(monkeypatch, capsys):
     monkeypatch.setenv("JANA_PAYER_ADDRESS", PAYER)
-    monkeypatch.setenv("USDC_CONTRACT_ADDRESS", X402)
+    monkeypatch.setenv("USDC_CONTRACT_ADDRESS", "0x9999999999999999999999999999999999999999")
     rc = main.main(["buy traffic data under 0.10 USDC", "--dry-run"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 2 and out["error_type"] == "TokenNotAllowlisted"

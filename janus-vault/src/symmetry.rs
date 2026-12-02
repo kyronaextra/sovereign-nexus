@@ -9,7 +9,7 @@
 //! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC(s) ([`ChainReader`]; possibly a
 //!    [`crate::chain::QuorumChainReader`]). It does not trust anything IMPER/HERMES reports. It
 //!    confirms: chain id (421614 unless mainnet is explicitly allowed), the token is on JANUS's
-//!    own token allowlist (Circle's USDC by default) and has code, `decimals()` equals the
+//!    own token allowlist (Circle USDC and x402JANA on Arbitrum Sepolia by default) and has code, `decimals()` equals the
 //!    allowlist entry (6), the merchant is not a contract (unless allowlisted), the payer's live
 //!    balance of that token, the payer's ETH for gas, and the payer's nonce.
 //!    Any IMPER-reported value (`ReportedChainState`) that disagrees with the chain is itself a
@@ -33,7 +33,15 @@ use crate::{ARBITRUM_ONE_CHAIN_ID, ARBITRUM_SEPOLIA_CHAIN_ID};
 pub const USDC_ARBITRUM_SEPOLIA: Address = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
 /// Circle's native USDC on Arbitrum One. Only reachable if `allow_mainnet = true`.
 pub const USDC_ARBITRUM_ONE: Address = address!("af88d065e77c8cC2239327C5EDb3A432268e5831");
+/// x402JANA test token on Arbitrum Sepolia (testnet only). Part of the default allowlist. No mainnet entry.
+pub const X402JANA_ARBITRUM_SEPOLIA: Address = address!("4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc");
 pub const USDC_DECIMALS: u8 = 6;
+/// Circle USDC's EIP-712 domain (on-chain `name()` / `version()`): name "USD Coin", version "2".
+pub const USDC_EIP712_NAME: &str = "USD Coin";
+pub const USDC_EIP712_VERSION: &str = "2";
+/// x402JANA's EIP-712 domain (on-chain `eip712Domain()`): name "x402JANA", version "1".
+pub const X402JANA_EIP712_NAME: &str = "x402JANA";
+pub const X402JANA_EIP712_VERSION: &str = "1";
 
 pub fn hex16(b: &[u8; 16]) -> String {
     alloy::hex::encode(b)

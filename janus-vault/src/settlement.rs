@@ -1,9 +1,11 @@
-//! Settlement: sign and submit an ERC-20 `transfer` of an allowlisted token (USDC by default) on Arbitrum (alloy; the maintained
+//! Settlement: sign and submit an ERC-20 `transfer` of an allowlisted token (USDC or x402JANA by default) on Arbitrum (alloy; the maintained
 //! successor to the deprecated ethers-rs named in the brief).
 //!
 //! The ONLY entry point is [`Settler::settle`], and it takes a [`VerifiedDecree`] by value.
 //! A `VerifiedDecree` can only be produced by `symmetry::verify`, which always runs the mandatory
 //! independent on-chain check first. So no code path reaches signing without that check.
+//! EIP-3009 `transferWithAuthorization` is not the broadcast path today; its EIP-712 digest must
+//! use the per-token domain in [`crate::eip3009`] (USDC: "USD Coin" / "2"; x402JANA: "x402JANA" / "1").
 //!
 //! Non-custodial: the key belongs to the user. JANUS reads it ONLY from the env var named in
 //! config (default `JANUS_SIGNER_PRIVATE_KEY`) and refuses to sign unless the key's address IS the

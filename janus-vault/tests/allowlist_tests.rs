@@ -1,5 +1,5 @@
-//! Token allowlist: USDC-only by default, extra tokens (x402JANA) only via JANUS config, unknown
-//! tokens rejected with the typed `TOKEN_NOT_ALLOWLISTED`, and every other check still applies to an
+//! Token allowlist: Circle USDC and x402JANA are accepted by default on Arbitrum Sepolia; unknown
+//! tokens are rejected with the typed `TOKEN_NOT_ALLOWLISTED`; every other check still applies to an
 //! allowlisted token (on-chain code, decimals, balance). Mocked RPC; settlement is a mock.
 mod common;
 use alloy::primitives::{address, Address, U256};
@@ -70,17 +70,16 @@ fn assert_confirmed(o: &Out) {
     assert_eq!(o.settler.calls.load(Ordering::SeqCst), 1);
 }
 
-// ---------------- default: USDC only ----------------
+// ---------------- default: USDC + x402JANA (testnet) ----------------
 
 #[tokio::test]
-async fn default_allowlist_is_circle_usdc_only() {
+async fn default_allowlist_is_circle_usdc_and_x402jana_on_sepolia() {
     let c = JanusConfig::default();
-    let specs = c.token_specs();
-    assert!(specs.iter().all(|t| t.symbol == "USDC" && t.decimals == 6));
     assert!(c.allowed_token(421_614, USDC).is_some());
-    assert!(c.allowed_token(421_614, X402).is_none());
+    assert!(c.allowed_token(421_614, X402).is_some());
     assert!(c.allowed_token(42_161, janus_vault::symmetry::USDC_ARBITRUM_ONE).is_some(), "inert while allow_mainnet is off");
     assert!(c.allowed_token(42_161, USDC).is_none(), "Sepolia USDC is not a mainnet token");
+    assert!(c.allowed_token(42_161, X402).is_none(), "no mainnet x402JANA entry");
 }
 
 #[tokio::test]
@@ -89,16 +88,27 @@ async fn default_config_still_pays_usdc() {
 }
 
 #[tokio::test]
-async fn x402jana_is_refused_with_typed_error_on_a_default_config() {
-    // The decree itself is refused at registration: JANUS never stores a decree for an unknown token.
+async fn default_config_accepts_x402jana_and_the_token_star_is_filled() {
     let o = run(chain_with_x402(), cfg(), X402, X402).await;
+    assert!(o.registered.accepted, "{}", o.registered.message);
+    assert_confirmed(&o);
+    let r = o.receipt.as_ref().unwrap();
+    let stars = janus_vault::lumina::Trace::from_receipt(r).stars_line();
+    assert!(stars.contains("₿★"), "token allowlist check must pass: {stars}");
+    assert!(!stars.contains("₿☆"), "no failed token check: {stars}");
+}
+
+#[tokio::test]
+async fn unlisted_lookalike_is_still_rejected() {
+    // An address that is not on the allowlist is refused at registration, even on the default list.
+    let o = run(chain_with_x402(), cfg(), UNKNOWN, UNKNOWN).await;
     assert!(!o.registered.accepted);
     assert_eq!(o.registered.reason, R::TokenNotAllowlisted as i32);
     assert!(o.receipt.is_none());
     assert_eq!(o.settler.calls.load(Ordering::SeqCst), 0);
 }
 
-// ---------------- x402JANA added only via config ----------------
+// ---------------- x402JANA is also accepted when listed explicitly ----------------
 
 #[tokio::test]
 async fn x402jana_pays_when_added_by_config() {

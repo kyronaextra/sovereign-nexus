@@ -1,7 +1,7 @@
 # Sovereign Nexus
 
 Non-custodial, three-tier agent payment system ("Sovereign Trinity") that buys data/services from
-other agents over an x402-style HTTP 402 handshake and settles **USDC on Arbitrum Sepolia (testnet
+other agents over an x402-style HTTP 402 handshake and settles **USDC or x402JANA on Arbitrum Sepolia (testnet
 only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP.md`](docs/ZK-ROADMAP.md) (nothing implemented).
 
 > **Status:** development / bridge phase. Nothing has ever been sent or settled. `settlement_enabled = false`.
@@ -13,7 +13,7 @@ only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP
 |---|---|---|---|
 | **JANA** (The Will) | `jana-brain/` | Python | Classifies intent (keyword stub + SovereignL hook) and compiles it into a **W4Roman Decree** (binary Protobuf). Registers the decree with JANUS **directly**, then hands it to IMPER. |
 | **IMPER** (The Command) — **also called HERMES** | `imper-command/` | Go | x402 handshake, seller negotiation under the four Directives, Mush data filter, builds `SettlementProposal`s for JANUS. Venice.ai ZK routing is a stub interface. |
-| **JANUS** (The Law) | `janus-vault/` | Rust | Strict W4Roman parser, **Symmetry Verification** including a **mandatory independent on-chain check**, then (only if enabled) signs a USDC `transfer` with the user's own key. |
+| **JANUS** (The Law) | `janus-vault/` | Rust | Strict W4Roman parser, **Symmetry Verification** including a **mandatory independent on-chain check**, then (only if enabled) signs an ERC-20 `transfer` of an allowlisted token with the user's own key. |
 
 **IMPER and HERMES are the same tier.** Kyleigh renamed IMPER to HERMES ("Hermes IS imper now"); the
 brief's folder name `imper-command/` is kept. Config files and env vars still use the `hermes` /
@@ -62,7 +62,8 @@ check in the Rust Vault, the entire security model fails."* JANUS enforces this 
    `Default`/`Clone`). It runs offline symmetry (proposal vs the decree JANA registered directly vs
    JANUS config), then the **mandatory on-chain check over JANUS's own RPC**:
    chain id = 421614 · token is on JANUS's **token allowlist** (default: Circle USDC
-   `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` only) and has code · `decimals()` equals the allowlist
+   `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and x402JANA `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`
+   on Arbitrum Sepolia; no mainnet x402JANA) and has code · `decimals()` equals the allowlist
    entry (6) · merchant is not a contract (unless allowlisted) · payer's live balance of that token ≥
    amount · payer's ETH ≥ `min_gas_wei` · payer's nonce. Anything IMPER *reports* about the chain
    (`ReportedChainState`) must match JANUS's own reads or the proposal is rejected (Ghost Balance).
@@ -74,27 +75,21 @@ check in the Rust Vault, the entire security model fails."* JANUS enforces this 
    `VerifiedDecree` (E0451) and that settlement cannot be called with a merely parsed proposal (E0308).
 
 There is no flag that skips the check. Which tokens may be paid is JANUS config (`allowed_tokens`,
-below); the default is Circle USDC only and nothing on the wire can add to it.
+below); the default is Circle USDC and x402JANA on Arbitrum Sepolia, and nothing on the wire can add to it.
 
 ### Token allowlist
-JANUS no longer hard-codes a single USDC. It holds an allowlist of approved tokens, each
-`{chain_id, address, symbol, decimals}`, and defaults to **Circle USDC only**. A decree or proposal for
+JANUS holds an allowlist of approved tokens, each `{chain_id, address, symbol, decimals, eip712_name,
+eip712_version}`, and defaults to **Circle USDC and the x402JANA test token** on Arbitrum Sepolia
+(plus inert mainnet USDC). There is no mainnet x402JANA entry. A decree or proposal for
 any other token is rejected with the typed `TOKEN_NOT_ALLOWLISTED` (wire value 30, formerly
-`TOKEN_NOT_CANONICAL_USDC`). To add a token, edit `janus-vault/config/janus.toml` (see the example at
-the end of that file). The **x402JANA** test token is added like this, and only like this:
+`TOKEN_NOT_CANONICAL_USDC`). Pick x402JANA in JANA with `JANA_TOKEN_SYMBOL=x402JANA` (otherwise `USDC_CONTRACT_ADDRESS` selects
+USDC). To add another token, edit `janus-vault/config/janus.toml` (a list REPLACES the default, so
+re-list USDC and x402JANA). Any extra token must set `eip712_name` and `eip712_version` to the
+contract's EIP-712 domain.
 
-```toml
-[[allowed_tokens]]            # setting any entry REPLACES the default, so keep USDC listed
-chain_id = 421614
-address  = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
-symbol   = "USDC"
-decimals = 6
-[[allowed_tokens]]
-chain_id = 421614
-address  = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"   # x402JANA test token, Arbitrum Sepolia
-symbol   = "x402JANA"
-decimals = 6
-```
+EIP-712 domains, used by the EIP-3009 digest helper (`janus-vault/src/eip3009.rs`; settlement today
+still signs an ERC-20 `transfer`): USDC is name `"USD Coin"` version `"2"`; x402JANA is name
+`"x402JANA"` version `"1"`. A swapped domain is refused at startup.
 
 Rules, all fail-closed at startup: Arbitrum Sepolia (42161 only with `allow_mainnet`); `decimals` must be
 6, because the spend limits are 6-decimal units shared by all tokens; the symbol `USDC` is reserved for
@@ -104,7 +99,7 @@ re-checks the entry on chain (contract code present, `decimals()` equal) and rea
 **of that token**. IMPER (`allowed_tokens` in `hermes.json`) and JANA (`JANA_TOKENS_FILE`,
 `JANA_TOKEN_SYMBOL`) keep matching lists as early filters (IMPER refuses before contacting a seller;
 JANA refuses to compile the decree). JANUS is the authority; if the lists disagree the stricter one wins.
-`janus-vault probe` checks every allowlisted token on the probed chain.
+`janus-vault probe` checks every allowlisted token's code, decimals and on-chain `DOMAIN_SEPARATOR`.
 
 **ethers-rs → alloy.** The brief says `settlement.rs` uses ethers-rs. ethers-rs is deprecated; this repo
 fulfils that requirement with **alloy**, its maintained successor from the same maintainers.
@@ -147,7 +142,7 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 | `lying_gateway_test.sh` / `mush_injection_test.sh` / `ghost_balance_test.sh` / `allowlist_test.sh` (mock) | **21/21**, **16/16**, **9/9**, **14/14** |
 | Same scripts, real Arbitrum Sepolia, read-only | **38 + 4 skip**, **32**, **13 + 5 skip**, **26 + 2 skip**, 0 fail (skips need a state only the mock can fake) |
 | `janus-vault probe --config <USDC + x402JANA>` (read-only) | chain 421614; USDC code 1798 bytes, decimals 6; x402JANA code 7088 bytes, decimals 6; all endpoints agree |
-| `scripts/e2e_local.sh` | default stack: `not_sent`, `symmetry_ok`, `onchain_checked`; x402JANA refused by the default stack with `TOKEN_NOT_ALLOWLISTED`; x402JANA stack (JANA+IMPER+JANUS allowlisted): `not_sent`, `symmetry_ok`, `onchain_checked`; Mush over gRPC refused |
+| `scripts/e2e_local.sh` | default stack: `not_sent`, `symmetry_ok`, `onchain_checked`; x402JANA accepted on the default stack (`not_sent`, `symmetry_ok`, `onchain_checked`); an unlisted lookalike is still refused; Mush over gRPC refused |
 
 ## Round 1 hardening (Venice review fixes)
 

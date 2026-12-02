@@ -26,58 +26,31 @@ sleep 2
 
 # ---- Token allowlist, end to end ------------------------------------------------------------------
 X402="0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"   # x402JANA TEST token (Arbitrum Sepolia). Mock chain only here.
-cat > "$DB_DIR/tokens.json" <<JSON
-[{"chain_id": 421614, "address": "$USDC_CONTRACT_ADDRESS", "symbol": "USDC", "decimals": 6},
- {"chain_id": 421614, "address": "$X402", "symbol": "x402JANA", "decimals": 6}]
-JSON
 
-# (1) DEFAULT stack (USDC only): JANA is configured to know x402JANA, but JANUS is not. JANUS must refuse it.
-echo "-- allowlist: x402JANA against the default (USDC-only) stack must be refused"
-out="$(JANA_TOKENS_FILE="$DB_DIR/tokens.json" JANA_TOKEN_SYMBOL=x402JANA "$PY" "$ROOT/jana-brain/src/main.py" "buy traffic data under 0.10 USDC" --imper 127.0.0.1:55051 --janus 127.0.0.1:55052)"
-echo "$out"
-echo "$out" | grep -q '"status": "rejected"' && echo "$out" | grep -q 'TOKEN_NOT_ALLOWLISTED' && echo "ALLOWLIST-DEFAULT-REFUSES-X402: PASS" || { echo "ALLOWLIST-DEFAULT-REFUSES-X402: FAIL"; exit 1; }
-
-# (2) x402JANA stack: allowlisted in JANA (tokens file), IMPER (allowed_tokens) and JANUS (allowed_tokens).
+# (1) DEFAULT stack now accepts x402JANA (built-in allowlist; no [[allowed_tokens]] override).
+# The already-running JANUS has the default list and a mock chain that includes x402JANA.
+# A seller that quotes x402JANA + an IMPER that points at it (still the default token list).
 "$PY" - "$ROOT" "$DB_DIR" "$X402" <<'PYEOF'
 import json, sys
 root, d, x402 = sys.argv[1:4]
-toks = json.load(open(f"{d}/tokens.json"))
 h = json.load(open(f"{root}/imper-command/config/hermes.local.json"))
-h.update(listen_addr="127.0.0.1:56051", janus_addr="127.0.0.1:56052", allowed_tokens=toks)
+h.update(listen_addr="127.0.0.1:56051", janus_addr="127.0.0.1:55052")  # same default JANUS
 h["sellers"] = [{"id": "mock-seller-x402", "url": "http://127.0.0.1:58403"}]
 json.dump(h, open(f"{d}/hermes-x402.json", "w"))
-c = json.load(open(f"{root}/test-suite/fixtures/mock_chain_local.json"))
-usdc = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
-payer = "0x00000000000000000000000000000000000000aa"
-c["contracts"][x402] = 7088
-c["decimals"][x402] = 6
-c["token_balances"][f"{x402}:{payer}"] = "5000000"
-json.dump(c, open(f"{d}/mock_chain_x402.json", "w"))
 PYEOF
-cp "$ROOT/janus-vault/config/janus.toml" "$DB_DIR/janus-x402.toml"
-cat >> "$DB_DIR/janus-x402.toml" <<TOML
-
-[[allowed_tokens]]
-chain_id = 421614
-address = "$USDC_CONTRACT_ADDRESS"
-symbol = "USDC"
-decimals = 6
-
-[[allowed_tokens]]
-chain_id = 421614
-address = "$X402"
-symbol = "x402JANA"
-decimals = 6
-TOML
-(cd "$ROOT/janus-vault" && JANUS_CONFIG="$DB_DIR/janus-x402.toml" JANUS_MOCK_CHAIN="$DB_DIR/mock_chain_x402.json" \
-  JANUS_LISTEN_ADDR=127.0.0.1:56052 JANUS_SETTLEMENT_ENABLED=false JANUS_DB_PATH="$DB_DIR/janus-ledger-x402.sqlite" RUST_LOG=warn ./target/debug/janus-vault serve) & pids+=($!)
 MOCK_SELLER_ADDR=127.0.0.1:58403 USDC_CONTRACT_ADDRESS="$X402" "$BIN/mockseller" & pids+=($!)
 (cd "$ROOT/imper-command" && "$BIN/imper" -config "$DB_DIR/hermes-x402.json") & pids+=($!)
 sleep 2
-echo "-- allowlist: x402JANA against the x402JANA-enabled stack must verify end to end (settlement off)"
-out="$(JANA_TOKENS_FILE="$DB_DIR/tokens.json" JANA_TOKEN_SYMBOL=x402JANA "$PY" "$ROOT/jana-brain/src/main.py" "buy traffic data under 0.10 USDC" --imper 127.0.0.1:56051 --janus 127.0.0.1:56052)"
+echo "-- allowlist: x402JANA against the default stack must verify end to end (settlement off)"
+out="$(JANA_TOKEN_SYMBOL=x402JANA "$PY" "$ROOT/jana-brain/src/main.py" "buy traffic data under 0.10 USDC" --imper 127.0.0.1:56051 --janus 127.0.0.1:55052)"
 echo "$out"
-echo "$out" | grep -q '"status": "not_sent"' && echo "$out" | grep -q '"symmetry_ok": true' && echo "$out" | grep -q '"onchain_checked": true' && echo "ALLOWLIST-X402-E2E: PASS" || { echo "ALLOWLIST-X402-E2E: FAIL"; exit 1; }
+echo "$out" | grep -q '"status": "not_sent"' && echo "$out" | grep -q '"symmetry_ok": true' && echo "$out" | grep -q '"onchain_checked": true' && echo "$out" | grep -q 'glyph_trace' && echo "ALLOWLIST-DEFAULT-ACCEPTS-X402: PASS" || { echo "ALLOWLIST-DEFAULT-ACCEPTS-X402: FAIL"; exit 1; }
+
+# (2) An unlisted lookalike is still refused (JANA never compiles a decree for it).
+echo "-- allowlist: an unlisted lookalike must still be refused"
+out="$(USDC_CONTRACT_ADDRESS=0x9999999999999999999999999999999999999999 "$PY" "$ROOT/jana-brain/src/main.py" "buy traffic data under 0.10 USDC" --imper 127.0.0.1:55051 --janus 127.0.0.1:55052 --dry-run || true)"
+echo "$out"
+echo "$out" | grep -q 'TokenNotAllowlisted' && echo "ALLOWLIST-LOOKALIKE-REFUSED: PASS" || { echo "ALLOWLIST-LOOKALIKE-REFUSED: FAIL"; exit 1; }
 
 # Wire-level Mush check through the real gRPC transport: a decree with an injected unknown field
 # must be refused by JANUS's StrictCodec before any handler runs.
