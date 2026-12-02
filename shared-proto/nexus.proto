@@ -138,7 +138,7 @@ enum RejectionReason {
   PART_INVALID = 36;
   PROOF_INVALID = 37;
   PAYER_INVALID = 38;
-  PART_SPLIT_INVALID = 39;              // part 1 not the configured bps, or part 2 without a part 1
+  PART_SPLIT_INVALID = 39;              // part 1 not the configured bps, or part 2 without a confirmed part 1
   // Independent on-chain check (JANUS's own RPC; fail closed)
   ONCHAIN_RPC_UNAVAILABLE = 50;
   ONCHAIN_CHAIN_ID_MISMATCH = 51;
@@ -154,10 +154,8 @@ enum RejectionReason {
   SETTLEMENT_STATE_CHANGED = 60;
   // JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
   LEDGER_UNAVAILABLE = 61;
-  // A balanceOf call answered but reverted (distinct from INSUFFICIENT_USDC).
+  // The token answered but the balanceOf call failed (reverted / no data). Fail closed.
   ONCHAIN_BALANCE_READ_FAILED = 62;
-  // The confirmation-depth check could not read the latest block over a quorum (fail closed).
-  ONCHAIN_LATEST_BLOCK_UNAVAILABLE = 63;
 }
 
 enum SettlementStatus {
@@ -167,7 +165,7 @@ enum SettlementStatus {
   SETTLEMENT_STATUS_CONFIRMED = 3;  // tx hash confirmed on chain (receipt status = success)
   SETTLEMENT_STATUS_REJECTED = 4;   // refused by JANUS; nothing sent
   SETTLEMENT_STATUS_PARTIAL = 5;    // some parts confirmed on chain, others not sent (tx hash on the payment)
-  SETTLEMENT_STATUS_REVERTED = 6;   // tx mined but reverted; hash kept, spend released
+  SETTLEMENT_STATUS_REVERTED = 6;   // tx mined, receipt status = failure; hash kept, nothing moved
 }
 
 message SymmetryCheck {

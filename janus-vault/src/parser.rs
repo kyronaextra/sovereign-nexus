@@ -20,9 +20,7 @@ use std::marker::PhantomData;
 use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::Status;
 
-use crate::pb::{
-    AssetClass, IntentClass, Priority, ProofType, RejectionReason, SettlementProposal, W4RomanDecree,
-};
+use crate::pb::{AssetClass, IntentClass, Priority, ProofType, RejectionReason, SettlementProposal, W4RomanDecree};
 
 pub const W4ROMAN_VERSION: u32 = 1;
 pub const MAX_DECREE_BYTES: usize = 4096;
@@ -64,16 +62,22 @@ const fn f(num: u32, wire: u8) -> FieldSpec {
     FieldSpec { num, wire, nested: None }
 }
 
-pub static DECREE_FIELDS: &[FieldSpec] = &[
-    f(1, VARINT), f(2, LEN), f(3, VARINT), f(4, VARINT), f(5, VARINT), f(6, VARINT),
-    f(7, VARINT), f(8, VARINT), f(9, LEN), f(10, LEN), f(11, LEN),
-];
+pub static DECREE_FIELDS: &[FieldSpec] =
+    &[f(1, VARINT), f(2, LEN), f(3, VARINT), f(4, VARINT), f(5, VARINT), f(6, VARINT), f(7, VARINT), f(8, VARINT), f(9, LEN), f(10, LEN), f(11, LEN)];
 pub static PROOF_FIELDS: &[FieldSpec] = &[f(1, VARINT), f(2, LEN)];
 pub static REPORTED_FIELDS: &[FieldSpec] = &[f(1, VARINT), f(2, VARINT), f(3, VARINT)];
 pub static PROPOSAL_FIELDS: &[FieldSpec] = &[
-    f(1, VARINT), f(2, LEN), f(3, LEN), f(4, VARINT), f(5, VARINT), f(6, LEN),
+    f(1, VARINT),
+    f(2, LEN),
+    f(3, LEN),
+    f(4, VARINT),
+    f(5, VARINT),
+    f(6, LEN),
     FieldSpec { num: 7, wire: LEN, nested: Some(PROOF_FIELDS) },
-    f(8, LEN), f(9, VARINT), f(10, VARINT), f(11, VARINT),
+    f(8, LEN),
+    f(9, VARINT),
+    f(10, VARINT),
+    f(11, VARINT),
     FieldSpec { num: 12, wire: LEN, nested: Some(REPORTED_FIELDS) },
     f(13, VARINT),
 ];
@@ -186,6 +190,8 @@ pub struct Reported {
 
 /// A decree that passed the strict parser. Read-only; only `parse_decree` builds one.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// Deliberate seal: only the parser can build this (kept explicit rather than #[non_exhaustive]).
+#[allow(clippy::manual_non_exhaustive)]
 pub struct ParsedDecree {
     pub decree_id: [u8; 16],
     pub intent_class: IntentClass,
@@ -203,6 +209,8 @@ pub struct ParsedDecree {
 /// A proposal that passed the strict parser. Read-only; only `parse_proposal` builds one.
 /// Passing the parser does NOT make it payable: settlement needs a `symmetry::VerifiedDecree`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// Deliberate seal: only the parser can build this (kept explicit rather than #[non_exhaustive]).
+#[allow(clippy::manual_non_exhaustive)]
 pub struct ParsedProposal {
     pub decree_id: [u8; 16],
     pub merchant: Address,

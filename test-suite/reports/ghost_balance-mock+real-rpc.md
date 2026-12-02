@@ -1,4 +1,4 @@
-# ghost_balance — 2026-12-02 02:28 PST
+# ghost_balance — 2026-12-02 03:01 PST
 
 Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 

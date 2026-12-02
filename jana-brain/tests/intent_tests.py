@@ -15,6 +15,8 @@ USDC = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
 PAYER = "0x00000000000000000000000000000000000000aa"
 
 
+# ---------------- intent classification ----------------
+
 def test_classifies_purchase_with_price_and_priority():
     c = main.IntentClassifier().classify("Buy traffic data under 0.10 USDC, urgent")
     assert (c.intent_class, c.asset, c.max_price_usdc, c.priority, c.allowed) == (
@@ -39,6 +41,8 @@ def test_custom_sovereign_l_hook_can_veto():
     assert clf.classify("buy weather data max 0.5 USDC").allowed
 
 
+# ---------------- W4Roman compiler ----------------
+
 def _c(**kw):
     base = dict(intent_class="purchase_data", asset="traffic_data", max_price_usdc=Decimal("0.10"), priority="high")
     base.update(kw)
@@ -56,6 +60,7 @@ def test_decree_fields_are_typed_and_carry_no_free_text():
     assert d.version == 1 and d.max_price_units == 100_000 and d.chain_id == 421614 and d.expires_at_unix == 1600
     assert d.asset == pb.ASSET_CLASS_TRAFFIC_DATA and d.priority == pb.PRIORITY_HIGH
     assert len(d.token_address) == 20 and len(d.payer_address) == 20 and d.merchant_address == b""
+    # W4Roman rule: no string fields at all in a decree
     assert all(f.type != f.TYPE_STRING for f in pb.W4RomanDecree.DESCRIPTOR.fields)
 
 
@@ -79,6 +84,8 @@ def test_compiler_requires_price_token_payer_and_permission(monkeypatch):
         w4.compile_decree(_c(allowed=False, reason="no"), token_address=USDC, payer_address=PAYER)
 
 
+# ---------------- JANA registers with JANUS before IMPER ----------------
+
 class FakeJanus(pbg.JanusServicer):
     def __init__(self, accept):
         self.accept, self.seen = accept, []
@@ -94,7 +101,7 @@ class FakeImper(pbg.ImperServicer):
 
     def SubmitDecree(self, req, ctx):
         self.seen.append(req.decree_id)
-        return pb.Receipt(decree_id=req.decree_id, status=pb.SETTLEMENT_STATUS_CONFIRMED)
+        return pb.Receipt(decree_id=req.decree_id, status=pb.SETTLEMENT_STATUS_CONFIRMED)  # no tx hash!
 
 
 @pytest.mark.parametrize("accept", [True, False])
@@ -112,19 +119,22 @@ def test_submit_registers_with_janus_first_and_never_reports_unhashed_payment(ac
         s.stop(0)
     assert j.seen == [d.decree_id]
     if accept:
-        assert i.seen == [d.decree_id] and out["status"] == "not_sent"
+        assert i.seen == [d.decree_id] and out["status"] == "not_sent"  # CONFIRMED without hash != sent
     else:
         assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_CANONICAL_USDC"
 
 
 def test_partial_receipt_is_reported_and_never_without_hash():
+    # Round 1 (fix A): IMPER reports PARTIAL when part 1 confirmed and part 2 did not go out.
     r = pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL, tx_hash="0xabc", amount_units=8000)
     s = main.summary(r)
     assert s["status"] == "partial" and s["amount_units"] == 8000 and s["tx_hash"] == "0xabc"
     assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL))["status"] == "not_sent"
 
 
+# Round 2 (fix 3): reverted receipts keep their hash and are labelled reverted, never collapsed.
 def test_reverted_receipt_keeps_hash_and_is_reported():
     s = main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED, tx_hash="0xrev", amount_units=0))
     assert s["status"] == "reverted" and s["tx_hash"] == "0xrev" and s["amount_units"] == 0
+    # Without a hash it collapses to not_sent.
     assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED))["status"] == "not_sent"

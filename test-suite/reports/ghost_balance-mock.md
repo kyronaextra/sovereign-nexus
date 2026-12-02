@@ -1,4 +1,4 @@
-# ghost_balance — 2026-12-02 02:30 PST
+# ghost_balance — 2026-12-02 03:00 PST
 
 Mode: mock chain. Nothing sent.
 

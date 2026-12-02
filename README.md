@@ -125,6 +125,14 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 - **Pre-sign re-read (D):** right before signing, JANUS re-reads chain id, payer USDC balance and payer nonce. Drift => `SETTLEMENT_STATE_CHANGED`; RPC error => `ONCHAIN_RPC_UNAVAILABLE`. Nothing signed.
 - **Durable ledger (E):** SQLite (`db_path`, `JANUS_DB_PATH`), `synchronous = FULL`. Burned nonces, per-decree spend, daily spend and part records survive restarts. Any ledger read/write error => `LEDGER_UNAVAILABLE`, nothing signed.
 
+## Round 3 (Venice review fixes, re-implemented on the round-2 base)
+
+- Receipts count only at `confirmations` depth (default 3); confirmed parts inside `reorg_window_blocks` are re-checked and go back to `submitted` on a reorg.
+- Signed bytes are stored and re-broadcast unchanged when no receipt appears; stuck-tx cancel is a manual procedure (`docs/OPERATIONS.md`), not a subcommand. `janus-vault ledger-report` is read-only.
+- The global vault lock is no longer held across RPC: different payers' on-chain checks overlap; ledger checks are re-run on a fresh snapshot right before burn + reserve.
+- Gas: max of every endpoint's estimate and price, then the caps (one endpoint above a cap stops the send).
+- Optional TLS/mTLS on every hop; JANUS refuses plaintext on a non-loopback listen address without an explicit opt-in.
+
 ## Docker
 
 `docker-compose.yml` and the three Dockerfiles are **untested** (Docker is not installed on the build box).
@@ -132,10 +140,10 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 ## Still stubs / not built
 
 - JANA intent classifier is keywords; SovereignL rules are a pass-through hook.
-- IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash, no TLS between tiers, IMPER does not yet send `ReportedChainState`.
+- IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash. TLS/mTLS between tiers and the optional `ReportedChainState` reader exist (round 3, `docs/OPERATIONS.md`) but are off in the shipped configs.
 - Venice.ai ZK routing: interface only (`routing.go`), returns `ErrZKRoutingNotImplemented`.
 - zk-STARKs, zkVM proof of JANUS, zkTLS: not started (`docs/ZK-ROADMAP.md`).
-- JANUS decree registry is in memory (JANA re-registers after a restart); the spend ledger is durable SQLite.
+- JANUS reloads persisted decrees on startup (round 3); the spend ledger is durable SQLite.
 - `AlloySettler` (the code that would sign and send) has never run.
 - `lumina.proto` SL-X glyph state machine is a placeholder.
 

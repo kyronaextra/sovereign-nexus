@@ -6,14 +6,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -46,17 +42,22 @@ type Engine struct {
 	Vault  Vault
 	Router *negotiator.Router
 	Client *imper.Client
-	ZK     imper.ZKRouter
+	ZK     imper.ZKRouter // Venice.ai ZK routing seam: NOT IMPLEMENTED, unused for traffic today
 	Now    func() time.Time
-	// HTTP used for the optional read-only RPC (fix 9). Never signs.
-	RPC *http.Client
+	// Reporter optionally fills ReportedChainState (round 3; nil = report nothing).
+	Reporter ChainReporter
 }
 
 func New(cfg config.Config, v Vault) *Engine {
 	c := imper.NewClient()
-	return &Engine{Cfg: cfg, Vault: v, Router: negotiator.New(cfg, c), Client: c, ZK: imper.VeniceZKRouter{}, Now: time.Now, RPC: &http.Client{Timeout: 3 * time.Second}}
+	e := &Engine{Cfg: cfg, Vault: v, Router: negotiator.New(cfg, c), Client: c, ZK: imper.VeniceZKRouter{}, Now: time.Now}
+	if cfg.RPCURLEnv != "" {
+		e.Reporter = NewRPCReporter(cfg.RPCURLEnv)
+	}
+	return e
 }
 
+// AssetName maps the closed AssetClass enum to the x402 resource name sellers expose.
 func AssetName(a pb.AssetClass) string {
 	switch a {
 	case pb.AssetClass_ASSET_CLASS_TRAFFIC_DATA:
@@ -77,6 +78,7 @@ func nonce() []byte {
 	return b
 }
 
+// HexBytes decodes "0x"-prefixed or bare hex of an exact length.
 func HexBytes(s string, n int) ([]byte, error) {
 	b, err := hex.DecodeString(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "0x"), "0X"))
 	if err != nil || len(b) != n {
@@ -89,20 +91,30 @@ func sent(s pb.SettlementStatus) bool {
 	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED
 }
 
-func attempted(s pb.SettlementStatus) bool {
-	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED || s == pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED
+// moved reports a JANUS status under which value may have moved (a broadcast tx with a hash).
+func moved(s pb.SettlementStatus) bool {
+	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED || s == pb.SettlementStatus_SETTLEMENT_STATUS_SUBMITTED
 }
 
+// recordPart appends a payment to the receipt. Only a part that moved value (confirmed/submitted,
+// with a hash) is folded into the receipt total and becomes the receipt's tx hash, so a later
+// failure cannot erase an earlier confirmed part. A REVERTED part (round 2, fix 3) keeps its hash
+// in Payments, and becomes the top-level hash only when nothing else moved; it never adds to the
+// amount, because nothing was transferred.
 func (e *Engine) recordPart(out *pb.Receipt, part uint32, r *pb.Receipt) {
 	out.Payments = append(out.Payments, &pb.Payment{
 		Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus(),
 	})
-	if r.GetTxHash() != "" {
+	switch {
+	case r.GetTxHash() != "" && moved(r.GetStatus()):
 		out.TxHash = r.GetTxHash()
 		out.AmountUnits += r.GetAmountUnits()
+	case r.GetTxHash() != "" && r.GetStatus() == pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED && out.AmountUnits == 0:
+		out.TxHash = r.GetTxHash()
 	}
 }
 
+// markPartial promotes NOT_SENT to PARTIAL when at least one earlier part already confirmed.
 func markPartial(out *pb.Receipt) {
 	if out.AmountUnits == 0 {
 		return
@@ -110,87 +122,7 @@ func markPartial(out *pb.Receipt) {
 	out.Status = pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL
 }
 
-// --- fix 9: optional read-only ReportedChainState ---
-
-func (e *Engine) rpcCall(ctx context.Context, method string, params []any) (json.RawMessage, error) {
-	url := ""
-	if e.Cfg.RPCURLEnv != "" {
-		url = os.Getenv(e.Cfg.RPCURLEnv)
-	}
-	if url == "" {
-		return nil, fmt.Errorf("no rpc")
-	}
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := e.RPC.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Result json.RawMessage `json:"result"`
-		Error  any             `json:"error"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	if out.Error != nil {
-		return nil, fmt.Errorf("rpc error")
-	}
-	return out.Result, nil
-}
-
-// reported builds a ReportedChainState from the optional RPC, or nil on any failure.
-func (e *Engine) reported(ctx context.Context, chainID uint64, token, payer []byte) *pb.ReportedChainState {
-	if e.Cfg.RPCURLEnv == "" {
-		return nil
-	}
-	idRaw, err := e.rpcCall(ctx, "eth_chainId", []any{})
-	if err != nil {
-		return nil
-	}
-	var idHex string
-	if json.Unmarshal(idRaw, &idHex) != nil {
-		return nil
-	}
-	id, err := strconv.ParseUint(strings.TrimPrefix(idHex, "0x"), 16, 64)
-	if err != nil || id != chainID {
-		return nil
-	}
-	balRaw, err := e.rpcCall(ctx, "eth_call", []any{
-		map[string]string{"to": "0x" + hex.EncodeToString(token), "data": "0x70a08231" + strings.Repeat("0", 24) + hex.EncodeToString(payer)},
-		"latest",
-	})
-	if err != nil {
-		return nil
-	}
-	var balHex string
-	if json.Unmarshal(balRaw, &balHex) != nil {
-		return nil
-	}
-	bal, err := strconv.ParseUint(strings.TrimPrefix(balHex, "0x"), 16, 64)
-	if err != nil {
-		return nil
-	}
-	nRaw, err := e.rpcCall(ctx, "eth_getTransactionCount", []any{"0x" + hex.EncodeToString(payer), "pending"})
-	if err != nil {
-		return nil
-	}
-	var nHex string
-	if json.Unmarshal(nRaw, &nHex) != nil {
-		return nil
-	}
-	n, err := strconv.ParseUint(strings.TrimPrefix(nHex, "0x"), 16, 64)
-	if err != nil {
-		return nil
-	}
-	return &pb.ReportedChainState{ChainId: chainID, PayerUsdcUnits: bal, PayerNonce: n}
-}
-
+// SubmitDecree implements the Imper gRPC service.
 func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Receipt, error) {
 	out := &pb.Receipt{DecreeId: in.GetDecreeId(), ChainId: in.GetChainId(), Status: pb.SettlementStatus_SETTLEMENT_STATUS_NOT_SENT}
 	reject := func(msg string) (*pb.Receipt, error) {
@@ -243,9 +175,6 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		deadline = in.GetExpiresAtUnix()
 	}
 
-	// fix 9: read chain state once (best-effort). JANUS still reads it itself.
-	reported := e.reported(ctx, in.GetChainId(), in.GetTokenAddress(), in.GetPayerAddress())
-
 	var delivered []byte
 	for i, amt := range parts {
 		part := uint32(i + 1)
@@ -254,11 +183,17 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			ChainId: in.GetChainId(), TokenAddress: tokenB,
 			Proof:         &pb.ProofRequirement{Type: proofType, Sha256Commitment: commit},
 			ProposalNonce: nonce(), DeadlineUnix: deadline, Part: part, TotalParts: uint32(len(parts)),
+			// JANUS re-derives the split from the whole price, so a lying IMPER cannot skip part 1.
 			TotalAmountUnits: deal.Amount,
-			Reported:         reported,
+		}
+		// Reported state is read fresh for EVERY part (part 1 moves the payer's nonce and balance).
+		// Optional; JANUS reads the chain itself either way and rejects any disagreement.
+		if e.Reporter != nil {
+			prop.Reported = e.Reporter.Report(ctx, tokenB, in.GetPayerAddress())
 		}
 		r, err := e.Vault.VerifyAndSettle(ctx, prop)
 		if err != nil {
+			// JANUS unreachable mid-flight: keep whatever earlier parts already confirmed.
 			markPartial(out)
 			out.Message = fmt.Sprintf("JANUS unavailable on part %d: %v", part, err)
 			return out, nil
@@ -273,12 +208,9 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 				markPartial(out)
 			}
 			out.Message = fmt.Sprintf("part %d/%d: %s", part, len(parts), r.GetMessage())
-			if !attempted(r.GetStatus()) {
-				return out, nil
-			}
-		} else {
-			out.Status = r.GetStatus()
+			return out, nil
 		}
+		out.Status = r.GetStatus()
 
 		body, err := e.Client.Fetch(ctx, deal.Seller.URL, asset, imper.PaymentPayload{
 			X402Version: imper.Version, Scheme: imper.SchemeExact, Network: deal.Requirement.Network,
@@ -286,9 +218,9 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			Amount: strconv.FormatUint(amt, 10),
 		}, e.Cfg.Mush.MaxBytes)
 		if err != nil {
-			out.Message = fmt.Sprintf("part %d: seller did not deliver: %v", part, err)
+			out.Message = fmt.Sprintf("paid part %d but seller did not deliver: %v", part, err)
 			if int(part) < len(parts) {
-				markPartial(out)
+				markPartial(out) // later parts withheld: only part of the price moved
 				out.Message += "; remaining payment withheld"
 			}
 			return out, nil
