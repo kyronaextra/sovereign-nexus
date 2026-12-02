@@ -1,0 +1,23 @@
+# JANUS config for the verify-only `check` harness (test-suite/symmetry-tests/lib/common.sh).
+# Only used by `janus-vault check --config test-suite/fixtures/janus-check.toml`.
+# Unlike serve's config/janus.toml this keeps single-part proposals legal, because the harness
+# settles nothing: the DisabledSettler never confirms a part, so a two-part payment could never
+# reach part 2 without `--assume-part1-confirmed`.
+listen_addr = "127.0.0.1:0"
+allowed_chain_ids = [421614]
+allow_mainnet = false
+max_per_tx_units = 200000
+max_daily_units = 300000
+min_gas_wei = 10000000000000
+rpc_timeout_ms = 5000
+settlement_enabled = false
+rpc_url_envs = ["ARB_SEPOLIA_RPC_URL"]
+quorum = 1
+signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+receipt_timeout_secs = 60
+first_part_bps = 1000
+require_two_part = false
+db_path = "janus-check.sqlite"
+reconcile_interval_secs = 30
+reconcile_grace_secs = 300
+prune_interval_secs = 300

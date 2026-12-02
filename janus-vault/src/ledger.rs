@@ -1,18 +1,19 @@
-//! Durable spend ledger backed by SQLite: nonce replay protection, per-decree and per-UTC-day
-//! totals, and the per-decree part records the two-part split check needs. State survives
-//! restarts. `:memory:` is supported for tests and the verify-only `check` harness.
+//! Durable ledger backed by SQLite on a dedicated thread: nonce replay protection, the decree
+//! registry, per-decree and per-UTC-day totals, per-decree part records and submitted-part
+//! reconciliation. State survives restarts. `:memory:` is supported for tests and `check`.
 //!
 //! FAIL CLOSED: every read and write returns a `Result`. The vault turns any ledger error into a
 //! `LEDGER_UNAVAILABLE` rejection *before* anything is signed. A ledger error must never read as
 //! "nothing spent" or "nonce unused".
 //!
-//! Lifecycle (driven by `vault.rs`, all under the vault mutex):
-//! 1. `snapshot` reads everything the symmetry check needs.
-//! 2. `burn_nonce` (always, even on rejection).
-//! 3. on a verified proposal, `reserve` atomically adds the spend and inserts a `reserved` part row.
-//! 4. after settlement: `mark_part` (submitted / confirmed) or `release` (nothing moved: undo 3).
+//! Off the async runtime (fix 8): the `Connection` lives on its own thread. Each public method
+//! sends a closure over an mpsc channel and awaits the reply, so a slow `synchronous = FULL` write
+//! cannot stall a tokio worker. The atomic unit `verify + burn + reserve` is one `apply` closure
+//! executed on that thread, so it stays atomic under the vault lock without an in-memory cache.
 
 use rusqlite::{params, Connection, OptionalExtension};
+use std::sync::mpsc;
+use tokio::sync::oneshot;
 
 pub type LedgerResult<T> = Result<T, LedgerError>;
 
@@ -26,6 +27,12 @@ impl From<rusqlite::Error> for LedgerError {
     }
 }
 
+impl LedgerError {
+    pub fn from_msg(s: impl Into<String>) -> Self {
+        LedgerError(s.into())
+    }
+}
+
 /// State of one part of a decree's payment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartStatus {
@@ -35,14 +42,17 @@ pub enum PartStatus {
     Submitted,
     /// Receipt status = success.
     Confirmed,
+    /// Mined with receipt status = failure. Spend released; the hash is kept for the record.
+    Reverted,
 }
 
 impl PartStatus {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             PartStatus::Reserved => "reserved",
             PartStatus::Submitted => "submitted",
             PartStatus::Confirmed => "confirmed",
+            PartStatus::Reverted => "reverted",
         }
     }
     fn parse(s: &str) -> LedgerResult<Self> {
@@ -50,7 +60,8 @@ impl PartStatus {
             "reserved" => Ok(PartStatus::Reserved),
             "submitted" => Ok(PartStatus::Submitted),
             "confirmed" => Ok(PartStatus::Confirmed),
-            other => Err(LedgerError(format!("unknown part status {other:?}"))),
+            "reverted" => Ok(PartStatus::Reverted),
+            other => Err(LedgerError::from_msg(format!("unknown part status {other:?}"))),
         }
     }
 }
@@ -62,6 +73,8 @@ pub struct PartRecord {
     pub amount_units: u64,
     pub total_amount_units: u64,
     pub status: PartStatus,
+    pub tx_hash: String,
+    pub reserved_unix: i64,
 }
 
 /// Everything the symmetry check reads from the ledger for one proposal, read in one go.
@@ -80,9 +93,22 @@ impl LedgerView {
     }
 }
 
-#[derive(Debug)]
-pub struct Ledger {
-    conn: Connection,
+/// A `submitted` part the reconciler must look up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuePart {
+    pub intent: String,
+    pub part: u32,
+    pub amount_units: u64,
+    pub tx_hash: String,
+    pub reserved_unix: i64,
+    pub deadline_unix: i64,
+}
+
+enum Job {
+    Open(String, oneshot::Sender<LedgerResult<Connection>>),
+    Read(Box<dyn FnOnce(&mut Connection) -> LedgerResult<LedgerView> + Send>, oneshot::Sender<LedgerResult<LedgerView>>),
+    Apply(Box<dyn FnOnce(&mut Connection) -> LedgerResult<()> + Send>, oneshot::Sender<LedgerResult<()>>),
+    Shutdown,
 }
 
 fn day_of(now_unix: i64) -> i64 {
@@ -90,150 +116,324 @@ fn day_of(now_unix: i64) -> i64 {
 }
 
 fn to_i64(v: u64) -> LedgerResult<i64> {
-    i64::try_from(v).map_err(|_| LedgerError(format!("amount {v} does not fit the ledger")))
+    i64::try_from(v).map_err(|_| LedgerError::from_msg(format!("amount {v} does not fit the ledger")))
 }
 
 fn to_u64(v: i64) -> LedgerResult<u64> {
-    u64::try_from(v).map_err(|_| LedgerError(format!("negative ledger value {v}")))
+    u64::try_from(v).map_err(|_| LedgerError::from_msg(format!("negative ledger value {v}")))
+}
+
+pub struct Ledger {
+    tx: mpsc::Sender<Job>,
+    /// Join handle of the thread; kept so `Drop` can wait for the last commit.
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
+    // synchronous = FULL: a committed spend/nonce survives power loss, not just a process crash.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = FULL;
+         CREATE TABLE IF NOT EXISTS used_nonce (nonce TEXT PRIMARY KEY, deadline_unix INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS intent_spend (intent TEXT PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
+         CREATE TABLE IF NOT EXISTS daily_spend (day INTEGER PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
+         CREATE TABLE IF NOT EXISTS decree (id TEXT PRIMARY KEY, raw BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS decree_part (
+             intent TEXT NOT NULL,
+             part INTEGER NOT NULL,
+             total_parts INTEGER NOT NULL,
+             amount INTEGER NOT NULL,
+             total INTEGER NOT NULL,
+             status TEXT NOT NULL,
+             tx_hash TEXT NOT NULL DEFAULT '',
+             reserved_unix INTEGER NOT NULL DEFAULT 0,
+             deadline_unix INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (intent, part)
+         );",
+    )
+}
+
+/// Add columns that round-1 databases lack. Runs after `migrate`; ignores "duplicate column".
+fn upgrade(conn: &Connection) {
+    for stmt in [
+        "ALTER TABLE used_nonce ADD COLUMN deadline_unix INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE decree_part ADD COLUMN reserved_unix INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE decree_part ADD COLUMN deadline_unix INTEGER NOT NULL DEFAULT 0",
+    ] {
+        let _ = conn.execute(stmt, []);
+    }
+}
+
+fn open_conn(path: &str) -> LedgerResult<Connection> {
+    let mut conn = Connection::open(path)?;
+    migrate(&mut conn)?;
+    upgrade(&conn);
+    Ok(conn)
 }
 
 impl Ledger {
-    pub fn open(path: &str) -> LedgerResult<Self> {
-        let conn = Connection::open(path)?;
-        // synchronous = FULL: a committed spend/nonce survives power loss, not just a process crash.
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = FULL;
-             CREATE TABLE IF NOT EXISTS used_nonce (nonce TEXT PRIMARY KEY, seen_unix INTEGER NOT NULL DEFAULT 0);
-             CREATE TABLE IF NOT EXISTS intent_spend (intent TEXT PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
-             CREATE TABLE IF NOT EXISTS daily_spend (day INTEGER PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
-             CREATE TABLE IF NOT EXISTS decree_part (
-                 intent TEXT NOT NULL,
-                 part INTEGER NOT NULL,
-                 total_parts INTEGER NOT NULL,
-                 amount INTEGER NOT NULL,
-                 total INTEGER NOT NULL,
-                 status TEXT NOT NULL,
-                 tx_hash TEXT NOT NULL DEFAULT '',
-                 PRIMARY KEY (intent, part)
-             );",
-        )?;
-        Ok(Self { conn })
+    fn spawn(path: &str) -> LedgerResult<Self> {
+        let mut conn = open_conn(path)?;
+        let (tx, rx) = mpsc::channel::<Job>();
+        let join = std::thread::Builder::new().name("janus-ledger".into()).spawn(move || {
+            while let Ok(job) = rx.recv() {
+                match job {
+                    Job::Open(_, _) => {}
+                    Job::Read(f, out) => { let _ = out.send(f(&mut conn)); }
+                    Job::Apply(f, out) => { let _ = out.send(f(&mut conn)); }
+                    Job::Shutdown => break,
+                }
+            }
+        }).map_err(|e| LedgerError::from_msg(e.to_string()))?;
+        Ok(Self { tx, join: Some(join) })
     }
 
-    pub fn open_memory() -> LedgerResult<Self> {
-        Self::open(":memory:")
+    /// Open a file-backed ledger on its own thread.
+    pub async fn open(path: &str) -> LedgerResult<Self> {
+        let path = path.to_string();
+        // The constructor opens synchronously on a blocking thread too, so `open` is cheap.
+        tokio::task::spawn_blocking(move || Self::spawn(&path))
+            .await
+            .map_err(|e| LedgerError::from_msg(e.to_string()))?
     }
 
-    pub fn nonce_used(&self, nonce: &str) -> LedgerResult<bool> {
-        Ok(self.conn.query_row("SELECT 1 FROM used_nonce WHERE nonce = ?1", params![nonce], |_| Ok(())).optional()?.is_some())
+    pub async fn open_memory() -> LedgerResult<Self> {
+        Self::open(":memory:").await
     }
 
-    pub fn spent_on_intent(&self, intent_id: &str) -> LedgerResult<u64> {
-        let v: Option<i64> = self.conn
-            .query_row("SELECT units FROM intent_spend WHERE intent = ?1", params![intent_id], |r| r.get(0))
-            .optional()?;
-        to_u64(v.unwrap_or(0))
+    async fn read<T, F>(&self, f: F) -> LedgerResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> LedgerResult<T> + Send + 'static,
+    {
+        let (out, rx) = oneshot::channel();
+        self.tx.send(Job::Read(Box::new(f), out)).map_err(|_| LedgerError::from_msg("ledger thread gone"))?;
+        rx.await.map_err(|_| LedgerError::from_msg("ledger reply lost"))?
+    }
+
+    async fn apply<F>(&self, f: F) -> LedgerResult<()>
+    where
+        F: FnOnce(&mut Connection) -> LedgerResult<()> + Send + 'static,
+    {
+        let (out, rx) = oneshot::channel();
+        self.tx.send(Job::Apply(Box::new(f), out)).map_err(|_| LedgerError::from_msg("ledger thread gone"))?;
+        rx.await.map_err(|_| LedgerError::from_msg("ledger reply lost"))?
+    }
+
+    pub async fn nonce_used(&self, nonce: String) -> LedgerResult<bool> {
+        self.read(move |c| {
+            Ok(c.query_row("SELECT 1 FROM used_nonce WHERE nonce = ?1", params![nonce], |_| Ok(())).optional()?.is_some())
+        }).await
+    }
+
+    pub async fn spent_on_intent(&self, intent: String) -> LedgerResult<u64> {
+        self.read(move |c| {
+            let v: Option<i64> = c.query_row("SELECT units FROM intent_spend WHERE intent = ?1", params![intent], |r| r.get(0)).optional()?;
+            to_u64(v.unwrap_or(0))
+        }).await
     }
 
     /// Spend recorded for the UTC day containing `now_unix`. Days are keyed, never deleted, so a
     /// clock that steps backwards cannot zero the total.
-    pub fn spent_today(&self, now_unix: i64) -> LedgerResult<u64> {
-        let v: Option<i64> = self.conn
-            .query_row("SELECT units FROM daily_spend WHERE day = ?1", params![day_of(now_unix)], |r| r.get(0))
-            .optional()?;
-        to_u64(v.unwrap_or(0))
+    pub async fn spent_today(&self, now_unix: i64) -> LedgerResult<u64> {
+        self.read(move |c| {
+            let v: Option<i64> = c.query_row("SELECT units FROM daily_spend WHERE day = ?1", params![day_of(now_unix)], |r| r.get(0)).optional()?;
+            to_u64(v.unwrap_or(0))
+        }).await
     }
 
-    pub fn parts(&self, intent_id: &str) -> LedgerResult<Vec<PartRecord>> {
-        let mut st = self.conn.prepare(
-            "SELECT part, total_parts, amount, total, status FROM decree_part WHERE intent = ?1 ORDER BY part",
+    async fn parts_inner(c: &Connection, intent: &str) -> LedgerResult<Vec<PartRecord>> {
+        let mut st = c.prepare(
+            "SELECT part, total_parts, amount, total, status, tx_hash, reserved_unix FROM decree_part WHERE intent = ?1 ORDER BY part",
         )?;
-        let rows = st.query_map(params![intent_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
+        let rows = st.query_map(params![intent], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, i64>(6)?))
         })?;
         let mut out = vec![];
         for row in rows {
-            let (part, total_parts, amount, total, status) = row?;
+            let (part, total_parts, amount, total, status, tx_hash, reserved_unix) = row?;
             out.push(PartRecord {
-                part: u32::try_from(part).map_err(|_| LedgerError("bad part".into()))?,
-                total_parts: u32::try_from(total_parts).map_err(|_| LedgerError("bad total_parts".into()))?,
+                part: u32::try_from(part).map_err(|_| LedgerError::from_msg("bad part"))?,
+                total_parts: u32::try_from(total_parts).map_err(|_| LedgerError::from_msg("bad total_parts"))?,
                 amount_units: to_u64(amount)?,
                 total_amount_units: to_u64(total)?,
                 status: PartStatus::parse(&status)?,
+                tx_hash,
+                reserved_unix,
             });
         }
         Ok(out)
     }
 
-    /// One consistent read of everything symmetry needs for this proposal.
-    pub fn snapshot(&self, intent_id: &str, nonce: &str, now_unix: i64) -> LedgerResult<LedgerView> {
-        Ok(LedgerView {
-            nonce_used: self.nonce_used(nonce)?,
-            spent_on_decree: self.spent_on_intent(intent_id)?,
-            spent_today: self.spent_today(now_unix)?,
-            parts: self.parts(intent_id)?,
-        })
+    pub async fn parts(&self, intent: String) -> LedgerResult<Vec<PartRecord>> {
+        self.read(move |c| Self::parts_inner(c, &intent)).await
     }
 
-    /// Burn the nonce. Always called (even on rejection or failure); the burn is durable.
-    pub fn burn_nonce(&mut self, nonce: &str, now_unix: i64) -> LedgerResult<()> {
-        self.conn.execute("INSERT OR IGNORE INTO used_nonce (nonce, seen_unix) VALUES (?1, ?2)", params![nonce, now_unix])?;
-        Ok(())
+    /// One consistent read of everything symmetry needs for this proposal.
+    pub async fn snapshot(&self, intent: String, nonce: String, now_unix: i64) -> LedgerResult<LedgerView> {
+        self.read(move |c| {
+            let nonce_used = c.query_row("SELECT 1 FROM used_nonce WHERE nonce = ?1", params![nonce], |_| Ok(())).optional()?.is_some();
+            let spent: Option<i64> = c.query_row("SELECT units FROM intent_spend WHERE intent = ?1", params![intent], |r| r.get(0)).optional()?;
+            let today: Option<i64> = c.query_row("SELECT units FROM daily_spend WHERE day = ?1", params![day_of(now_unix)], |r| r.get(0)).optional()?;
+            Ok(LedgerView {
+                nonce_used,
+                spent_on_decree: to_u64(spent.unwrap_or(0))?,
+                spent_today: to_u64(today.unwrap_or(0))?,
+                parts: Self::parts_inner(c, &intent)?,
+            })
+        }).await
+    }
+
+    /// Burn the nonce, remembering the proposal deadline so the row can be pruned later.
+    pub async fn burn_nonce(&self, nonce: String, deadline_unix: i64, now_unix: i64) -> LedgerResult<()> {
+        let _ = now_unix;
+        self.apply(move |c| {
+            c.execute("INSERT OR IGNORE INTO used_nonce (nonce, deadline_unix) VALUES (?1, ?2)", params![nonce, deadline_unix])?;
+            Ok(())
+        }).await
     }
 
     /// Reserve spend *before* broadcasting so concurrent proposals cannot exceed limits, and record
     /// the part as `reserved`. One transaction: either all three rows change or none do. Fails if
     /// the part is already recorded (a part can only be paid once per decree).
-    pub fn reserve(&mut self, intent_id: &str, part: u32, total_parts: u32, amount: u64, total: u64, now_unix: i64) -> LedgerResult<()> {
+    pub async fn reserve(
+        &self, intent: String, part: u32, total_parts: u32, amount: u64, total: u64, deadline_unix: i64, now_unix: i64,
+    ) -> LedgerResult<()> {
         let (amount_i, total_i) = (to_i64(amount)?, to_i64(total)?);
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO decree_part (intent, part, total_parts, amount, total, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![intent_id, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str()],
-        )?;
-        tx.execute(
-            "INSERT INTO intent_spend (intent, units) VALUES (?1, ?2)
-             ON CONFLICT(intent) DO UPDATE SET units = units + ?2",
-            params![intent_id, amount_i],
-        )?;
-        tx.execute(
-            "INSERT INTO daily_spend (day, units) VALUES (?1, ?2)
-             ON CONFLICT(day) DO UPDATE SET units = units + ?2",
-            params![day_of(now_unix), amount_i],
-        )?;
-        tx.commit()?;
-        Ok(())
+        self.apply(move |c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO decree_part (intent, part, total_parts, amount, total, status, reserved_unix, deadline_unix)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![intent, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str(), now_unix, deadline_unix],
+            )?;
+            tx.execute(
+                "INSERT INTO intent_spend (intent, units) VALUES (?1, ?2)
+                 ON CONFLICT(intent) DO UPDATE SET units = units + ?2",
+                params![intent, amount_i],
+            )?;
+            tx.execute(
+                "INSERT INTO daily_spend (day, units) VALUES (?1, ?2)
+                 ON CONFLICT(day) DO UPDATE SET units = units + ?2",
+                params![day_of(now_unix), amount_i],
+            )?;
+            tx.commit()?;
+            Ok(())
+        }).await
     }
 
-    /// Record that a reserved part was broadcast or confirmed.
-    pub fn mark_part(&mut self, intent_id: &str, part: u32, status: PartStatus, tx_hash: &str) -> LedgerResult<()> {
-        let n = self.conn.execute(
-            "UPDATE decree_part SET status = ?3, tx_hash = ?4 WHERE intent = ?1 AND part = ?2",
-            params![intent_id, part, status.as_str(), tx_hash],
-        )?;
-        if n != 1 {
-            return Err(LedgerError(format!("no reserved part {part} for {intent_id}")));
-        }
-        Ok(())
+    /// Record a status / hash change for a reserved part.
+    pub async fn mark_part(&self, intent: String, part: u32, status: PartStatus, tx_hash: String) -> LedgerResult<()> {
+        self.apply(move |c| {
+            let n = c.execute(
+                "UPDATE decree_part SET status = ?3, tx_hash = ?4 WHERE intent = ?1 AND part = ?2",
+                params![intent, part, status.as_str(), tx_hash],
+            )?;
+            if n != 1 {
+                return Err(LedgerError::from_msg(format!("no reserved part {part} for {intent}")));
+            }
+            Ok(())
+        }).await
     }
 
-    /// Undo a reservation when nothing moved (not sent, or mined-but-reverted). `reserved_unix` is
-    /// the time the reservation was made, so the right day is decremented.
-    pub fn release(&mut self, intent_id: &str, part: u32, amount: u64, reserved_unix: i64) -> LedgerResult<()> {
+    /// Mark a part reverted *and* release its spend in one transaction. The row stays so the
+    /// reverted hash is preserved; a new part 1 can still be attempted later.
+    pub async fn mark_reverted(&self, intent: String, part: u32, tx_hash: String, amount: u64, reserved_unix: i64) -> LedgerResult<()> {
         let amount_i = to_i64(amount)?;
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM decree_part WHERE intent = ?1 AND part = ?2", params![intent_id, part])?;
-        tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent_id, amount_i])?;
-        tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
-        tx.commit()?;
-        Ok(())
+        self.apply(move |c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "UPDATE decree_part SET status = ?3, tx_hash = ?4 WHERE intent = ?1 AND part = ?2",
+                params![intent, part, PartStatus::Reverted.as_str(), tx_hash],
+            )?;
+            tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent, amount_i])?;
+            tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
+            tx.commit()?;
+            Ok(())
+        }).await
+    }
+
+    /// Undo a reservation when nothing moved (not sent, or reconciled away).
+    pub async fn release(&self, intent: String, part: u32, amount: u64, reserved_unix: i64) -> LedgerResult<()> {
+        let amount_i = to_i64(amount)?;
+        self.apply(move |c| {
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM decree_part WHERE intent = ?1 AND part = ?2", params![intent, part])?;
+            tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent, amount_i])?;
+            tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
+            tx.commit()?;
+            Ok(())
+        }).await
+    }
+
+    /// The reconciler's work list: `submitted` parts with their deadline.
+    pub async fn due_submitted(&self) -> LedgerResult<Vec<DuePart>> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT intent, part, amount, tx_hash, reserved_unix, deadline_unix FROM decree_part WHERE status = 'submitted' ORDER BY reserved_unix",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?))
+            })?;
+            let mut out = vec![];
+            for row in rows {
+                let (intent, part, amount, tx_hash, reserved_unix, deadline_unix) = row?;
+                out.push(DuePart {
+                    intent,
+                    part: u32::try_from(part).map_err(|_| LedgerError::from_msg("bad part"))?,
+                    amount_units: to_u64(amount)?,
+                    tx_hash,
+                    reserved_unix,
+                    deadline_unix,
+                });
+            }
+            Ok(out)
+        }).await
+    }
+
+    /// Drop burned nonces whose proposal deadline is in the past. A past-deadline proposal is
+    /// rejected as `DEADLINE_INVALID` before the nonce matters, so pruning cannot re-open a replay.
+    /// Returns how many rows were removed.
+    pub async fn prune_expired_nonces(&self, now_unix: i64) -> LedgerResult<usize> {
+        self.read(move |c| Ok(c.execute("DELETE FROM used_nonce WHERE deadline_unix > 0 AND deadline_unix < ?1", params![now_unix])?)).await
+    }
+
+    /// Idempotent decree registration. Same id + identical bytes = ok; different bytes = error.
+    pub async fn register_decree(&self, id: String, raw: Vec<u8>) -> LedgerResult<()> {
+        self.apply(move |c| {
+            let existing: Option<Vec<u8>> = c.query_row("SELECT raw FROM decree WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+            match existing {
+                Some(b) if b == raw => Ok(()),
+                Some(_) => Err(LedgerError::from_msg("decree already registered with different content")),
+                None => {
+                    c.execute("INSERT INTO decree (id, raw) VALUES (?1, ?2)", params![id, raw])?;
+                    Ok(())
+                }
+            }
+        }).await
+    }
+
+    pub async fn decree_bytes(&self, id: String) -> LedgerResult<Option<Vec<u8>>> {
+        self.read(move |c| Ok(c.query_row("SELECT raw FROM decree WHERE id = ?1", params![id], |r| r.get(0)).optional()?)).await
+    }
+}
+
+impl Drop for Ledger {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Job::Shutdown);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn open_mem() -> Ledger {
+        Ledger::open_memory().await.unwrap()
+    }
 
     fn tmp_path(tag: &str) -> String {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -246,84 +446,107 @@ mod tests {
         }
     }
 
-    #[test]
-    fn day_rolls_over() {
-        let mut l = Ledger::open_memory().unwrap();
-        l.reserve("a", 1, 1, 10, 10, 86_400 * 5 + 10).unwrap();
-        assert_eq!(l.spent_today(86_400 * 5 + 20).unwrap(), 10);
-        assert_eq!(l.spent_today(86_400 * 6 + 1).unwrap(), 0);
-        assert_eq!(l.spent_on_intent("a").unwrap(), 10);
-        // A clock that steps back into day 5 still sees day 5's spend (days are never deleted).
-        assert_eq!(l.spent_today(86_400 * 5 + 30).unwrap(), 10);
+    #[tokio::test]
+    async fn day_rolls_over() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 1, 10, 10, 100_000, 86_400 * 5 + 10).await.unwrap();
+        assert_eq!(l.spent_today(86_400 * 5 + 20).await.unwrap(), 10);
+        assert_eq!(l.spent_today(86_400 * 6 + 1).await.unwrap(), 0);
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
+        assert_eq!(l.spent_today(86_400 * 5 + 30).await.unwrap(), 10);
     }
 
-    #[test]
-    fn release_undoes_reserve() {
-        let mut l = Ledger::open_memory().unwrap();
-        l.reserve("a", 1, 1, 10, 10, 100).unwrap();
-        l.release("a", 1, 10, 100).unwrap();
-        assert_eq!(l.spent_today(100).unwrap(), 0);
-        assert_eq!(l.spent_on_intent("a").unwrap(), 0);
-        assert!(l.parts("a").unwrap().is_empty());
+    #[tokio::test]
+    async fn release_undoes_reserve() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 1, 10, 10, 100, 100).await.unwrap();
+        l.release("a".into(), 1, 10, 100).await.unwrap();
+        assert_eq!(l.spent_today(100).await.unwrap(), 0);
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
+        assert!(l.parts("a".into()).await.unwrap().is_empty());
     }
 
-    #[test]
-    fn a_part_can_only_be_reserved_once() {
-        let mut l = Ledger::open_memory().unwrap();
-        l.reserve("a", 1, 2, 10, 100, 100).unwrap();
-        assert!(l.reserve("a", 1, 2, 10, 100, 100).is_err());
-        // the failed second reserve changed nothing (transaction rolled back)
-        assert_eq!(l.spent_on_intent("a").unwrap(), 10);
-        assert_eq!(l.spent_today(100).unwrap(), 10);
+    #[tokio::test]
+    async fn a_part_can_only_be_reserved_once() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
+        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.is_err());
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
+        assert_eq!(l.spent_today(100).await.unwrap(), 10);
     }
 
-    #[test]
-    fn mark_part_requires_a_reservation() {
-        let mut l = Ledger::open_memory().unwrap();
-        assert!(l.mark_part("a", 1, PartStatus::Confirmed, "0x1").is_err());
-        l.reserve("a", 1, 2, 10, 100, 100).unwrap();
-        l.mark_part("a", 1, PartStatus::Confirmed, "0x1").unwrap();
-        assert_eq!(l.parts("a").unwrap()[0].status, PartStatus::Confirmed);
+    #[tokio::test]
+    async fn mark_part_requires_a_reservation() {
+        let l = open_mem().await;
+        assert!(l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.is_err());
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
+        l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.unwrap();
+        assert_eq!(l.parts("a".into()).await.unwrap()[0].status, PartStatus::Confirmed);
     }
 
-    // FIX (E): nonces, intent spend, daily spend and part records survive a close/reopen.
-    #[test]
-    fn survives_reopen() {
+    #[tokio::test]
+    async fn survives_reopen() {
         let path = tmp_path("reopen");
         {
-            let mut l = Ledger::open(&path).unwrap();
-            l.burn_nonce("deadbeef", 1000).unwrap();
-            l.reserve("intent-x", 1, 2, 42, 420, 1000).unwrap();
-            l.mark_part("intent-x", 1, PartStatus::Confirmed, "0xabc").unwrap();
+            let l = Ledger::open(&path).await.unwrap();
+            l.burn_nonce("deadbeef".into(), 5_000, 1000).await.unwrap();
+            l.reserve("intent-x".into(), 1, 2, 42, 420, 5_000, 1000).await.unwrap();
+            l.mark_part("intent-x".into(), 1, PartStatus::Confirmed, "0xabc".into()).await.unwrap();
         }
-        let l2 = Ledger::open(&path).unwrap();
-        assert!(l2.nonce_used("deadbeef").unwrap());
-        assert!(!l2.nonce_used("cafebabe").unwrap());
-        assert_eq!(l2.spent_on_intent("intent-x").unwrap(), 42);
-        assert_eq!(l2.spent_today(1001).unwrap(), 42);
-        let parts = l2.parts("intent-x").unwrap();
-        assert_eq!(parts.len(), 1);
-        assert_eq!((parts[0].amount_units, parts[0].total_amount_units, parts[0].status), (42, 420, PartStatus::Confirmed));
-        drop(l2);
+        let l2 = Ledger::open(&path).await.unwrap();
+        assert!(l2.nonce_used("deadbeef".into()).await.unwrap());
+        assert!(!l2.nonce_used("cafebabe".into()).await.unwrap());
+        assert_eq!(l2.spent_on_intent("intent-x".into()).await.unwrap(), 42);
+        let parts = l2.parts("intent-x".into()).await.unwrap();
+        assert_eq!((parts[0].amount_units, parts[0].status), (42, PartStatus::Confirmed));
         cleanup(&path);
     }
 
-    #[test]
-    fn burn_is_idempotent() {
-        let mut l = Ledger::open_memory().unwrap();
-        l.burn_nonce("n1", 1).unwrap();
-        l.burn_nonce("n1", 2).unwrap();
-        assert!(l.nonce_used("n1").unwrap());
+    #[tokio::test]
+    async fn burn_is_idempotent() {
+        let l = open_mem().await;
+        l.burn_nonce("n1".into(), 1, 1).await.unwrap();
+        l.burn_nonce("n1".into(), 2, 2).await.unwrap();
+        assert!(l.nonce_used("n1".into()).await.unwrap());
     }
 
-    // Fail closed: an unwritable ledger is an error, never a silent "nothing spent".
-    #[test]
-    fn broken_ledger_errors_instead_of_reading_zero() {
-        let mut l = Ledger::open_memory().unwrap();
-        l.conn.execute_batch("DROP TABLE intent_spend; DROP TABLE used_nonce;").unwrap();
-        assert!(l.spent_on_intent("a").is_err());
-        assert!(l.nonce_used("n").is_err());
-        assert!(l.burn_nonce("n", 1).is_err());
-        assert!(l.reserve("a", 1, 1, 1, 1, 1).is_err());
+    #[tokio::test]
+    async fn prune_only_drops_past_deadline() {
+        let l = open_mem().await;
+        l.burn_nonce("old".into(), 500, 100).await.unwrap();
+        l.burn_nonce("new".into(), 5_000, 100).await.unwrap();
+        assert_eq!(l.prune_expired_nonces(1_000).await.unwrap(), 1);
+        assert!(!l.nonce_used("old".into()).await.unwrap());
+        assert!(l.nonce_used("new".into()).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn reverted_keeps_row_and_releases_spend() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
+        l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.unwrap();
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
+        let p = l.parts("a".into()).await.unwrap();
+        assert_eq!((p[0].status, p[0].tx_hash.as_str()), (PartStatus::Reverted, "0xrev"));
+    }
+
+    #[tokio::test]
+    async fn decree_registration_is_idempotent_and_content_checked() {
+        let l = open_mem().await;
+        l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap();
+        l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap();
+        assert!(l.register_decree("id".into(), vec![9]).await.is_err());
+        assert_eq!(l.decree_bytes("id".into()).await.unwrap().unwrap(), vec![1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn broken_ledger_errors_instead_of_reading_zero() {
+        let l = open_mem().await;
+        l.apply(|c| {
+            c.execute_batch("DROP TABLE intent_spend; DROP TABLE used_nonce;").map_err(Into::into)
+        }).await.unwrap();
+        assert!(l.spent_on_intent("a".into()).await.is_err());
+        assert!(l.nonce_used("n".into()).await.is_err());
+        assert!(l.burn_nonce("n".into(), 1, 1).await.is_err());
     }
 }

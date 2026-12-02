@@ -25,8 +25,10 @@ rpc_timeout_ms = 5000
 settlement_enabled = false
 
 # Names of env vars (the values live in .env / Render settings, never here).
-rpc_url_env    = "ARB_SEPOLIA_RPC_URL"
-signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+# rpc_url_envs is a LIST of endpoints; quorum is how many must agree for every read.
+rpc_url_envs    = ["ARB_SEPOLIA_RPC_URL"]
+quorum          = 1
+signer_key_env  = "JANUS_SIGNER_PRIVATE_KEY"
 
 receipt_timeout_secs = 60
 
@@ -36,6 +38,14 @@ first_part_bps = 1000
 # HERMES runs mode "two_part", so a splittable payment arriving as one part is refused.
 require_two_part = true
 
-# Durable SQLite ledger (burned nonces, per-decree and daily spend, part records).
-# Survives restarts. Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
+# Durable SQLite ledger (burned nonces with deadlines, decrees, per-decree and daily spend,
+# part records, submitted/reverted reconciliation). Survives restarts.
+# Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
 db_path = "data/janus-ledger.sqlite"
+# How often the reconciler sweeps `submitted` parts (seconds).
+reconcile_interval_secs = 30
+# A `submitted` part whose proposal deadline + this grace window has passed, and whose tx the
+# chain has never seen, is released. Bounded so a vanished tx cannot hold spend forever.
+reconcile_grace_secs = 300
+# `used_nonce` rows past their proposal deadline are pruned on open and at most once per interval.
+prune_interval_secs = 300

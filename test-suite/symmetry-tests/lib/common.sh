@@ -8,6 +8,7 @@ ROOT="$(cd "$SUITE_DIR/../.." && pwd)"
 PY="${PYTHON:-python3}"
 FORGE="$SUITE_DIR/lib/forge.py"
 REPORT_DIR="$ROOT/test-suite/reports"
+CHECK_CFG="$ROOT/test-suite/fixtures/janus-check.toml"
 mkdir -p "$REPORT_DIR"
 unset JANUS_SIGNER_PRIVATE_KEY || true
 
@@ -40,13 +41,13 @@ else:
 PYEOF
 }
 
-# run_case <case> <expected-mock> <expected-real: same|ANY|SKIP|REASON>
+# run_case <case> <expected-mock> <expected-real: same|ANY|SKIP|REASON> [extra-check-flags]
 run_case() {
-  local name="$1" want="$2" want_real="$3" dir got
+  local name="$1" want="$2" want_real="$3" extra="${4:-}" dir got
   dir="$WORK/$name"
   "$PY" "$FORGE" "$name" "$dir" >/dev/null || { echo "  FAIL  $name (forge error)"; FAIL=$((FAIL+1)); return; }
-  "$JANUS_BIN" check --decree "$dir/decree.bin" $(ls "$dir"/p*.bin | sort | sed 's/^/--proposal /') \
-    --mock-chain "$dir/chain.json" > "$dir/out.json" 2>"$dir/err.txt"
+  "$JANUS_BIN" check --config "$CHECK_CFG" --decree "$dir/decree.bin" $(ls "$dir"/p*.bin | sort | sed 's/^/--proposal /') \
+    --mock-chain "$dir/chain.json" $extra > "$dir/out.json" 2>"$dir/err.txt"
   got="$(outcome "$dir/out.json")"
   record "mock" "$name" "$want" "$got"
 
@@ -56,8 +57,8 @@ run_case() {
       echo "  SKIP  [real] $name (needs a chain state only the mock can fake)"; SKIP=$((SKIP+1)); return
     fi
     "$PY" "$FORGE" "$name" "$dir-real" --real >/dev/null
-    "$JANUS_BIN" check --decree "$dir-real/decree.bin" $(ls "$dir-real"/p*.bin | sort | sed 's/^/--proposal /') \
-      --rpc-env ARB_SEPOLIA_RPC_URL > "$dir-real/out.json" 2>"$dir-real/err.txt"
+    "$JANUS_BIN" check --config "$CHECK_CFG" --decree "$dir-real/decree.bin" $(ls "$dir-real"/p*.bin | sort | sed 's/^/--proposal /') \
+      --rpc-env ARB_SEPOLIA_RPC_URL $extra > "$dir-real/out.json" 2>"$dir-real/err.txt"
     got="$(outcome "$dir-real/out.json")"
     record "real" "$name" "$want_real" "$got"
   fi

@@ -6,12 +6,13 @@
 //! 1. **Offline symmetry**: IMPER's `ParsedProposal` vs the `ParsedDecree` JANA registered
 //!    directly with JANUS, plus JANUS's own config (limits, deny list, nonce replay, deadline,
 //!    two-part split...).
-//! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC ([`ChainReader`]). It does not
-//!    trust anything IMPER/HERMES reports. It confirms: chain id (421614 unless mainnet is
-//!    explicitly allowed), the token is exactly Circle's USDC and has code, `decimals() == 6`, the
-//!    merchant is not a contract (unless allowlisted), the payer's live USDC balance, the payer's
-//!    ETH for gas, and the payer's nonce. Any IMPER-reported value (`ReportedChainState`) that
-//!    disagrees with the chain is itself a rejection (Ghost Balance / Lying Gateway).
+//! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC(s) ([`ChainReader`]; possibly a
+//!    [`crate::chain::QuorumChainReader`]). It does not trust anything IMPER/HERMES reports. It
+//!    confirms: chain id (421614 unless mainnet is explicitly allowed), the token is exactly
+//!    Circle's USDC and has code, `decimals() == 6`, the merchant is not a contract (unless
+//!    allowlisted), the payer's live USDC balance, the payer's ETH for gas, and the payer's nonce.
+//!    Any IMPER-reported value (`ReportedChainState`) that disagrees with the chain is itself a
+//!    rejection (Ghost Balance / Lying Gateway).
 //!
 //! Any mismatch, RPC error or RPC timeout fails CLOSED with a typed [`RejectionReason`].
 
@@ -83,6 +84,7 @@ pub struct VerifiedDecree {
     amount_units: u64,
     part: u32,
     total_parts: u32,
+    deadline_unix: i64,
     attestation: OnChainAttestation,
 }
 
@@ -96,6 +98,7 @@ impl VerifiedDecree {
     pub fn amount_units(&self) -> u64 { self.amount_units }
     pub fn part(&self) -> u32 { self.part }
     pub fn total_parts(&self) -> u32 { self.total_parts }
+    pub fn deadline_unix(&self) -> i64 { self.deadline_unix }
     pub fn attestation(&self) -> &OnChainAttestation { &self.attestation }
 }
 
@@ -212,7 +215,7 @@ async fn rpc<T>(fut: impl Future<Output = Result<T, ChainError>>, timeout: Durat
 /// an answered-but-failed call maps to the check's own reason.
 fn chain_fail(e: &ChainError, on_call_failed: R) -> R {
     match e {
-        ChainError::Unavailable(_) => R::OnchainRpcUnavailable,
+        ChainError::Unavailable(_) | ChainError::NotFound(_) => R::OnchainRpcUnavailable,
         ChainError::CallFailed(_) => on_call_failed,
     }
 }
@@ -279,8 +282,9 @@ async fn onchain(
     require!("onchain_merchant_not_contract", !merchant_is_contract || cfg.contract_allowlist().contains(&p.merchant),
         R::OnchainMerchantIsContract, format!("merchant {} has contract code", p.merchant));
 
-    // 5. Payer's live USDC balance (and IMPER's claim about it).
-    let bal = read!("onchain_payer_usdc", chain.erc20_balance(p.token, decree.payer), R::OnchainInsufficientUsdc);
+    // 5. Payer's live USDC balance (and IMPER's claim about it). Fix 9: an answered-but-failed
+    //    balanceOf is its own code, not INSUFFICIENT_USDC.
+    let bal = read!("onchain_payer_usdc", chain.erc20_balance(p.token, decree.payer), R::OnchainBalanceReadFailed);
     if let Some(rep) = p.reported {
         require!("reported_balance_matches", U256::from(rep.payer_usdc_units) == bal, R::GhostBalance,
             format!("IMPER reported {} USDC units, chain says {bal}", rep.payer_usdc_units));
@@ -358,6 +362,7 @@ pub async fn verify(
             amount_units: p.amount_units,
             part: p.part,
             total_parts: p.total_parts,
+            deadline_unix: p.deadline_unix,
             attestation: att,
         }),
     }
@@ -381,6 +386,7 @@ impl VerifiedDecree {
             amount_units,
             part: 1,
             total_parts: 1,
+            deadline_unix: 1_800_000_060,
             attestation: OnChainAttestation {
                 source,
                 chain_id: ARBITRUM_SEPOLIA_CHAIN_ID,
@@ -428,7 +434,10 @@ mod split_tests {
 
     fn with_part1(total: u64, amount: u64, status: PartStatus) -> LedgerView {
         LedgerView {
-            parts: vec![PartRecord { part: 1, total_parts: 2, amount_units: amount, total_amount_units: total, status }],
+            parts: vec![PartRecord {
+                part: 1, total_parts: 2, amount_units: amount, total_amount_units: total, status,
+                tx_hash: String::new(), reserved_unix: 0,
+            }],
             ..LedgerView::default()
         }
     }
@@ -436,7 +445,7 @@ mod split_tests {
     #[test]
     fn plan_matches_imper_plan_parts() {
         assert_eq!(plan_two_parts(80_000, 1000), Some((8_000, 72_000)));
-        assert_eq!(plan_two_parts(5, 1000), Some((1, 4))); // floor(0.5) = 0 -> clamped to 1, like IMPER
+        assert_eq!(plan_two_parts(5, 1000), Some((1, 4)));
         assert_eq!(plan_two_parts(1, 1000), None);
         assert_eq!(plan_two_parts(100, 0), None);
     }
@@ -462,9 +471,7 @@ mod split_tests {
         assert!(part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &v));
         assert!(!part_split_valid(&prop(8_001, 1, 2, 80_000), &cfg(true), &v));
         assert!(!part_split_valid(&prop(4_000, 1, 2, 80_000), &cfg(true), &v));
-        // skipping the 10% part: full amount sent as "part 1 of 2"
         assert!(!part_split_valid(&prop(80_000, 1, 2, 80_000), &cfg(true), &v));
-        // a second part 1 for the same decree is refused
         assert!(!part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Confirmed)));
     }
 
@@ -472,19 +479,17 @@ mod split_tests {
     fn part_two_needs_confirmed_part_one_and_exact_remainder() {
         let ok = with_part1(80_000, 8_000, PartStatus::Confirmed);
         assert!(part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &ok));
-        // no part 1 on record: the "full amount as part 2" attack
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
         assert!(!part_split_valid(&prop(80_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
-        // part 1 only reserved or submitted, not confirmed
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Reserved)));
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Submitted)));
-        // off-by-one remainder
         assert!(!part_split_valid(&prop(71_999, 2, 2, 80_000), &cfg(true), &ok));
-        // total changed between parts (inflating part 2)
         assert!(!part_split_valid(&prop(90_000, 2, 2, 100_000), &cfg(true), &ok));
-        // part 2 already on record
         let mut twice = ok.clone();
-        twice.parts.push(PartRecord { part: 2, total_parts: 2, amount_units: 72_000, total_amount_units: 80_000, status: PartStatus::Reserved });
+        twice.parts.push(PartRecord {
+            part: 2, total_parts: 2, amount_units: 72_000, total_amount_units: 80_000, status: PartStatus::Reserved,
+            tx_hash: String::new(), reserved_unix: 0,
+        });
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &twice));
     }
 }

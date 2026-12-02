@@ -60,7 +60,6 @@ def test_decree_fields_are_typed_and_carry_no_free_text():
     assert d.version == 1 and d.max_price_units == 100_000 and d.chain_id == 421614 and d.expires_at_unix == 1600
     assert d.asset == pb.ASSET_CLASS_TRAFFIC_DATA and d.priority == pb.PRIORITY_HIGH
     assert len(d.token_address) == 20 and len(d.payer_address) == 20 and d.merchant_address == b""
-    # W4Roman rule: no string fields at all in a decree
     assert all(f.type != f.TYPE_STRING for f in pb.W4RomanDecree.DESCRIPTOR.fields)
 
 
@@ -101,7 +100,7 @@ class FakeImper(pbg.ImperServicer):
 
     def SubmitDecree(self, req, ctx):
         self.seen.append(req.decree_id)
-        return pb.Receipt(decree_id=req.decree_id, status=pb.SETTLEMENT_STATUS_CONFIRMED)  # no tx hash!
+        return pb.Receipt(decree_id=req.decree_id, status=pb.SETTLEMENT_STATUS_CONFIRMED)
 
 
 @pytest.mark.parametrize("accept", [True, False])
@@ -119,14 +118,21 @@ def test_submit_registers_with_janus_first_and_never_reports_unhashed_payment(ac
         s.stop(0)
     assert j.seen == [d.decree_id]
     if accept:
-        assert i.seen == [d.decree_id] and out["status"] == "not_sent"  # CONFIRMED without hash != sent
+        assert i.seen == [d.decree_id] and out["status"] == "not_sent"
     else:
         assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_CANONICAL_USDC"
 
 
 def test_partial_receipt_is_reported_and_never_without_hash():
-    # Round 1 (fix A): IMPER reports PARTIAL when part 1 confirmed and part 2 did not go out.
     r = pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL, tx_hash="0xabc", amount_units=8000)
     s = main.summary(r)
     assert s["status"] == "partial" and s["amount_units"] == 8000 and s["tx_hash"] == "0xabc"
     assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL))["status"] == "not_sent"
+
+
+# Fix 3: reverted receipts keep their hash and are labelled reverted, never collapsed.
+def test_reverted_receipt_keeps_hash_and_is_reported():
+    s = main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED, tx_hash="0xrev", amount_units=0))
+    assert s["status"] == "reverted" and s["tx_hash"] == "0xrev" and s["amount_units"] == 0
+    # Without a hash (should not happen, but cheap guard) it collapses to not_sent.
+    assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED))["status"] == "not_sent"

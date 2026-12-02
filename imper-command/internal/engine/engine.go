@@ -85,9 +85,15 @@ func sent(s pb.SettlementStatus) bool {
 	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED
 }
 
+// attempted reports a status that carries a real tx hash (confirmed or mined-but-reverted).
+// A reverted part must survive the receipt just like a confirmed one (fix 3).
+func attempted(s pb.SettlementStatus) bool {
+	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED || s == pb.SettlementStatus_SETTLEMENT_STATUS_REVERTED
+}
+
 // recordPart appends a payment to the receipt and, when it carries a real tx hash, folds the
 // amount into the receipt total. Called for every JANUS reply so a later failure cannot erase an
-// earlier confirmed part.
+// earlier attempt.
 func (e *Engine) recordPart(out *pb.Receipt, part uint32, r *pb.Receipt) {
 	out.Payments = append(out.Payments, &pb.Payment{
 		Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus(),
@@ -167,13 +173,10 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			ChainId: in.GetChainId(), TokenAddress: tokenB,
 			Proof:         &pb.ProofRequirement{Type: proofType, Sha256Commitment: commit},
 			ProposalNonce: nonce(), DeadlineUnix: deadline, Part: part, TotalParts: uint32(len(parts)),
-			// JANUS re-derives the split from the whole price, so a lying IMPER cannot skip part 1.
 			TotalAmountUnits: deal.Amount,
-			// Reported: IMPER has no RPC of its own yet, so it reports nothing. JANUS reads the chain itself.
 		}
 		r, err := e.Vault.VerifyAndSettle(ctx, prop)
 		if err != nil {
-			// JANUS unreachable mid-flight: keep whatever earlier parts already confirmed.
 			markPartial(out)
 			out.Message = fmt.Sprintf("JANUS unavailable on part %d: %v", part, err)
 			return out, nil
@@ -183,14 +186,20 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		e.recordPart(out, part, r)
 		if !sent(r.GetStatus()) {
 			if out.AmountUnits == 0 {
+				// Only a bare rejection or a not-sent-with-no-hash maps to the top status.
 				out.Status = r.GetStatus()
 			} else {
 				markPartial(out)
 			}
 			out.Message = fmt.Sprintf("part %d/%d: %s", part, len(parts), r.GetMessage())
-			return out, nil
+			// A reverted part does not stop the loop only when a later part is retried in a later
+			// call; here we stop, the seller has no proof of payment.
+			if !attempted(r.GetStatus()) {
+				return out, nil
+			}
+		} else {
+			out.Status = r.GetStatus()
 		}
-		out.Status = r.GetStatus()
 
 		body, err := e.Client.Fetch(ctx, deal.Seller.URL, asset, imper.PaymentPayload{
 			X402Version: imper.Version, Scheme: imper.SchemeExact, Network: deal.Requirement.Network,
@@ -198,9 +207,9 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 			Amount: strconv.FormatUint(amt, 10),
 		}, e.Cfg.Mush.MaxBytes)
 		if err != nil {
-			out.Message = fmt.Sprintf("paid part %d but seller did not deliver: %v", part, err)
+			out.Message = fmt.Sprintf("part %d: seller did not deliver: %v", part, err)
 			if int(part) < len(parts) {
-				markPartial(out) // later parts withheld: only part of the price moved
+				markPartial(out)
 				out.Message += "; remaining payment withheld"
 			}
 			return out, nil

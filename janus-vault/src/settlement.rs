@@ -9,11 +9,13 @@
 //! config (default `JANUS_SIGNER_PRIVATE_KEY`) and refuses to sign unless the key's address IS the
 //! decree's `payer_address`. The key is never logged, returned, or put in errors.
 //!
-//! Two guards live here, not in the caller:
+//! Guards that live here, not in the caller:
 //! * **Real-chain guard (fix B):** `settle` refuses whenever the attestation source is not `Real`.
-//!   There is no override (`serve` also keeps its own outer guard as defense in depth).
-//! * **State re-check (fix D):** immediately before signing, chain id, payer balance and payer
-//!   nonce are re-read; any drift, shortfall or RPC error aborts with `SETTLEMENT_STATE_CHANGED`.
+//! * **State re-check (fix D + 6):** immediately before signing, chain id, payer balance, payer ETH
+//!   (min_gas_wei) and payer nonce are re-read through the same reader used for verify; any drift,
+//!   shortfall or RPC error aborts with a typed reason and nothing is signed.
+//! * **Same endpoint (fix 6):** the transfer is sent through the provider the reader hands back
+//!   (`send_provider`), never a separately built one, so send and re-read can never diverge.
 
 use alloy::{
     network::EthereumWallet,
@@ -43,7 +45,7 @@ pub enum SettleOutcome {
     Submitted { tx_hash: String },
     /// Receipt received with status = success.
     Confirmed { tx_hash: String },
-    /// Mined but reverted: nothing moved.
+    /// Mined but reverted: nothing moved, but the hash is real and must be reported.
     Reverted { tx_hash: String },
 }
 
@@ -81,10 +83,12 @@ impl Settler for DisabledSettler {
 /// Real on-chain settler. NEVER RUN in this repo's tests (no key, nothing sent).
 pub struct AlloySettler {
     signer: PrivateKeySigner,
-    rpc_url: String,
     receipt_timeout: Duration,
     check_timeout: Duration,
-    /// Reader used for the pre-sign re-check. `serve` wires the same reader JANUS already holds.
+    /// Gas floor the pre-sign re-check enforces. Copied from `JanusConfig::min_gas_wei`.
+    min_gas_wei: u64,
+    /// Reader used for the pre-sign re-check *and* for the send provider. `serve` wires the same
+    /// reader JANUS verifies with.
     chain: std::sync::Arc<dyn ChainReader>,
 }
 
@@ -98,23 +102,21 @@ impl std::fmt::Debug for AlloySettler {
 }
 
 impl AlloySettler {
-    /// Reads RPC URL and signer key from the named env vars. Errors never include the key.
-    /// `chain` is used for the pre-sign re-check; pass the same reader JANUS verifies with.
+    /// Reads the signer key from the named env var. Errors never include the key.
+    /// `chain` is used for the pre-sign re-check and the send provider.
     pub fn from_env(
-        rpc_url_env: &str,
         signer_key_env: &str,
         receipt_timeout: Duration,
         check_timeout: Duration,
+        min_gas_wei: u64,
         chain: std::sync::Arc<dyn ChainReader>,
     ) -> Result<Self, String> {
-        let rpc_url = std::env::var(rpc_url_env).ok().filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| format!("{rpc_url_env} is not set"))?;
         let key = std::env::var(signer_key_env).ok().filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("{signer_key_env} is not set"))?;
         let signer: PrivateKeySigner = key.trim().parse()
             .map_err(|_| format!("{signer_key_env} is not a valid hex private key"))?;
         drop(key);
-        Ok(Self { signer, rpc_url, receipt_timeout, check_timeout, chain })
+        Ok(Self { signer, receipt_timeout, check_timeout, min_gas_wei, chain })
     }
 
     pub fn from_address(&self) -> alloy::primitives::Address {
@@ -143,6 +145,18 @@ impl AlloySettler {
         if bal < U256::from(v.amount_units()) {
             return Err(SettleOutcome::not_sent_code(
                 format!("balance dropped to {bal} < amount {}", v.amount_units()),
+                RejectionReason::SettlementStateChanged,
+            ));
+        }
+        // Fix 6: re-check the payer's gas too. A drained payer would still broadcast and then fail.
+        let eth = match tokio::time::timeout(t, chain.eth_balance(v.payer())).await {
+            Ok(Ok(b)) => b,
+            Ok(Err(e)) => return Err(SettleOutcome::not_sent_code(format!("recheck gas: {e}"), RejectionReason::OnchainRpcUnavailable)),
+            Err(_) => return Err(SettleOutcome::not_sent_code("recheck gas: timeout", RejectionReason::OnchainRpcUnavailable)),
+        };
+        if eth < U256::from(self.min_gas_wei) {
+            return Err(SettleOutcome::not_sent_code(
+                format!("payer gas {eth} wei < min_gas_wei {}", self.min_gas_wei),
                 RejectionReason::SettlementStateChanged,
             ));
         }
@@ -175,15 +189,15 @@ impl Settler for AlloySettler {
         if self.signer.address() != v.payer() {
             return SettleOutcome::not_sent("signer address is not the decree's payer address");
         }
-        let url = match self.rpc_url.parse() {
-            Ok(u) => u,
-            Err(_) => return SettleOutcome::not_sent("RPC URL is invalid"),
-        };
-        // (D) Re-read chain state immediately before signing; abort on any drift.
+        // (D + 6) Re-read chain state immediately before signing; abort on any drift.
         if let Err(o) = self.reread(&v).await {
             return o;
         }
-        let provider = ProviderBuilder::new().wallet(EthereumWallet::from(self.signer.clone())).connect_http(url);
+        // Send provider comes from the reader, so send and re-read hit the same endpoint(s).
+        let Some(provider) = self.chain.send_provider() else {
+            return SettleOutcome::not_sent("reader has no send provider");
+        };
+        let provider = ProviderBuilder::new().wallet(EthereumWallet::from(self.signer.clone())).provider(provider);
 
         // Re-assert the chain the on-chain check attested to, at send time.
         match provider.get_chain_id().await {
@@ -223,13 +237,12 @@ mod tests {
     const PAYER: Address = address!("00000000000000000000000000000000000000aa");
     const MERCHANT: Address = address!("1111111111111111111111111111111111111111");
 
-    // Minimal reader that returns fixed values and records its kind.
     struct Fixed {
         kind: ChainKind,
         chain_id: u64,
         bal: u128,
+        gas: u128,
         nonce: u64,
-        /// When true, every balance read fails as if the node went away.
         fail: bool,
     }
     #[tonic::async_trait]
@@ -238,13 +251,13 @@ mod tests {
         async fn code_len(&self, _: Address) -> Result<usize, ChainError> { Ok(1) }
         async fn erc20_decimals(&self, _: Address) -> Result<u8, ChainError> { Ok(6) }
         async fn erc20_balance(&self, _: Address, _: Address) -> Result<U256, ChainError> {
-            if self.fail {
-                return Err(ChainError::Unavailable("node down".into()));
-            }
+            if self.fail { return Err(ChainError::Unavailable("node down".into())); }
             Ok(U256::from(self.bal))
         }
-        async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::from(10u64.pow(15))) }
+        async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::from(self.gas)) }
         async fn nonce(&self, _: Address) -> Result<u64, ChainError> { Ok(self.nonce) }
+        async fn receipt(&self, _: &str) -> Result<crate::chain::TxReceipt, ChainError> { Err(ChainError::NotFound("x".into())) }
+        fn send_provider(&self) -> Option<alloy::providers::DynProvider> { None }
         fn describe(&self) -> String { "fixed".into() }
         fn kind(&self) -> ChainKind { self.kind }
     }
@@ -253,27 +266,19 @@ mod tests {
         VerifiedDecree::for_test(source, payer, MERCHANT, amount, U256::from(amount), nonce)
     }
 
-    /// Settler with an EPHEMERAL key derived at test time (no key literal in the repo) and an RPC
-    /// URL that points at a closed local port, so nothing can ever leave the box.
     fn settler_for(reader: std::sync::Arc<dyn ChainReader>) -> AlloySettler {
         let k = format!(
             "0x{}",
             alloy::hex::encode(alloy::primitives::keccak256(format!("{:?}{}settle", std::time::SystemTime::now(), std::process::id())))
         );
-        unsafe {
-            std::env::set_var("TEST_RPC_SETTLE_X", "http://127.0.0.1:1");
-            std::env::set_var("TEST_KEY_SETTLE_X", &k);
-        }
-        AlloySettler::from_env("TEST_RPC_SETTLE_X", "TEST_KEY_SETTLE_X", Duration::from_secs(1), Duration::from_secs(1), reader).unwrap()
+        unsafe { std::env::set_var("TEST_KEY_SETTLE_X", &k); }
+        AlloySettler::from_env("TEST_KEY_SETTLE_X", Duration::from_secs(1), Duration::from_secs(1), 10_000_000_000_000, reader).unwrap()
     }
 
-    // FIX (B): a mock (or unavailable) attestation is refused inside AlloySettler itself, even with
-    // a valid signer whose address IS the payer. There is no override.
     #[tokio::test]
     async fn mock_attestation_always_refused() {
         for kind in [ChainKind::Mock, ChainKind::Unavailable] {
-            // Even a reader claiming Real cannot rescue an attestation produced by a mock.
-            let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, nonce: 0, fail: false });
+            let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, gas: 10u128.pow(15), nonce: 0, fail: false });
             let s = settler_for(reader);
             let v = vd(kind, 100, 0, s.from_address());
             match s.settle(v).await {
@@ -283,10 +288,9 @@ mod tests {
         }
     }
 
-    // Non-custodial guard still runs: signer != payer is refused before any read.
     #[tokio::test]
     async fn signer_must_be_payer() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, nonce: 0, fail: false });
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 1000, gas: 10u128.pow(15), nonce: 0, fail: false });
         let s = settler_for(reader);
         match s.settle(vd(ChainKind::Real, 100, 0, PAYER)).await {
             SettleOutcome::NotSent { reason, .. } => assert!(reason.contains("payer"), "{reason}"),
@@ -294,34 +298,9 @@ mod tests {
         }
     }
 
-    // FIX (D): nonce drift between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
     #[tokio::test]
     async fn nonce_drift_aborts_with_typed_code() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, nonce: 5, fail: false });
-        let s = settler_for(reader);
-        let v = vd(ChainKind::Real, 100, 4, s.from_address()); // attestation says nonce 4, reader says 5
-        match s.settle(v).await {
-            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
-            other => panic!("want SettlementStateChanged, got {other:?}"),
-        }
-    }
-
-    // FIX (D): balance shortfall between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
-    #[tokio::test]
-    async fn balance_drift_aborts_with_typed_code() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 50, nonce: 4, fail: false });
-        let s = settler_for(reader);
-        let v = vd(ChainKind::Real, 100, 4, s.from_address()); // attestation says 100 available, reader has 50
-        match s.settle(v).await {
-            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
-            other => panic!("want SettlementStateChanged, got {other:?}"),
-        }
-    }
-
-    // FIX (D): chain id drift between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
-    #[tokio::test]
-    async fn chain_id_drift_aborts_with_typed_code() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 42_161, bal: 10_000, nonce: 4, fail: false });
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, gas: 10u128.pow(15), nonce: 5, fail: false });
         let s = settler_for(reader);
         match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
             SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
@@ -329,10 +308,40 @@ mod tests {
         }
     }
 
-    // FIX (D): an RPC failure during the re-read fails closed (nothing signed).
+    #[tokio::test]
+    async fn balance_drift_aborts_with_typed_code() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 50, gas: 10u128.pow(15), nonce: 4, fail: false });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
+            other => panic!("want SettlementStateChanged, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chain_id_drift_aborts_with_typed_code() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 42_161, bal: 10_000, gas: 10u128.pow(15), nonce: 4, fail: false });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
+            other => panic!("want SettlementStateChanged, got {other:?}"),
+        }
+    }
+
+    // Fix 6: gas drift is now caught too.
+    #[tokio::test]
+    async fn gas_drift_aborts_with_typed_code() {
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, gas: 1, nonce: 4, fail: false });
+        let s = settler_for(reader);
+        match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::SettlementStateChanged), .. } => {}
+            other => panic!("want SettlementStateChanged, got {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn recheck_rpc_failure_fails_closed() {
-        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, nonce: 4, fail: true });
+        let reader = std::sync::Arc::new(Fixed { kind: ChainKind::Real, chain_id: 421_614, bal: 10_000, gas: 10u128.pow(15), nonce: 4, fail: true });
         let s = settler_for(reader);
         match s.settle(vd(ChainKind::Real, 100, 4, s.from_address())).await {
             SettleOutcome::NotSent { code: Some(RejectionReason::OnchainRpcUnavailable), .. } => {}

@@ -24,14 +24,16 @@ pub struct JanusConfig {
     pub max_per_tx_units: u64,
     /// Rolling UTC-day cap in USDC base units.
     pub max_daily_units: u64,
-    /// Minimum ETH (wei) the payer must hold for gas, checked on chain.
+    /// Minimum ETH (wei) the payer must hold for gas, checked on chain (verify and pre-sign).
     pub min_gas_wei: u64,
     /// Per-RPC-call timeout for the on-chain check. Timeout = fail closed.
     pub rpc_timeout_ms: u64,
     /// Master switch. When false JANUS verifies but never broadcasts; status stays `not_sent`.
     pub settlement_enabled: bool,
-    /// Name of the env var holding the RPC URL.
-    pub rpc_url_env: String,
+    /// Names of the env vars holding the RPC URLs. Reads need `quorum` of them to agree.
+    pub rpc_url_envs: Vec<String>,
+    /// How many of `rpc_url_envs` must return the same answer for every read. 1..=len.
+    pub quorum: usize,
     /// Name of the env var holding the signer private key (hex). The value is never logged.
     pub signer_key_env: String,
     /// Seconds to wait for a receipt before reporting `submitted`.
@@ -39,11 +41,17 @@ pub struct JanusConfig {
     /// Part 1 of a two-part payment, in basis points of the total (IMPER splits; JANUS re-checks).
     pub first_part_bps: u64,
     /// When true, a payment large enough to split (>= 2 units) MUST arrive as two parts, so a
-    /// dishonest IMPER cannot skip the small first part by sending `total_parts = 1`. Set this to
-    /// match HERMES's `quality_floor.mode = "two_part"` (config/janus.toml does).
+    /// dishonest IMPER cannot skip the small first part by sending `total_parts = 1`. True by
+    /// default; the verify-only `check` harness overrides it from its own config file.
     pub require_two_part: bool,
-    /// SQLite file holding the ledger (nonces, per-decree spend, daily spend). Persisted.
+    /// SQLite file holding the ledger (nonces, decrees, spend, parts). Persisted.
     pub db_path: String,
+    /// How often the reconciler sweeps `submitted` parts (seconds).
+    pub reconcile_interval_secs: u64,
+    /// A `submitted` part past its deadline + this grace, with no on-chain tx, is released.
+    pub reconcile_grace_secs: i64,
+    /// `used_nonce` rows past their deadline are pruned at most once per this interval.
+    pub prune_interval_secs: u64,
 }
 
 impl Default for JanusConfig {
@@ -59,12 +67,16 @@ impl Default for JanusConfig {
             min_gas_wei: 10_000_000_000_000, // 0.00001 ETH
             rpc_timeout_ms: 5_000,
             settlement_enabled: false,
-            rpc_url_env: "ARB_SEPOLIA_RPC_URL".into(),
+            rpc_url_envs: vec!["ARB_SEPOLIA_RPC_URL".into()],
+            quorum: 1,
             signer_key_env: "JANUS_SIGNER_PRIVATE_KEY".into(),
             receipt_timeout_secs: 60,
             first_part_bps: 1000,
-            require_two_part: false,
+            require_two_part: true,
             db_path: "janus-ledger.sqlite".into(),
+            reconcile_interval_secs: 30,
+            reconcile_grace_secs: 300,
+            prune_interval_secs: 300,
         }
     }
 }
@@ -149,6 +161,39 @@ impl JanusConfig {
         if self.db_path.trim().is_empty() {
             return Err(ConfigError::Invalid("db_path must not be empty".into()));
         }
+        if self.rpc_url_envs.is_empty() {
+            return Err(ConfigError::Invalid("rpc_url_envs must not be empty".into()));
+        }
+        if self.quorum == 0 || self.quorum > self.rpc_url_envs.len() {
+            return Err(ConfigError::Invalid(format!("quorum {} must be 1..={}", self.quorum, self.rpc_url_envs.len())));
+        }
+        if self.reconcile_interval_secs == 0 {
+            return Err(ConfigError::Invalid("reconcile_interval_secs must be > 0".into()));
+        }
+        if self.prune_interval_secs == 0 {
+            return Err(ConfigError::Invalid("prune_interval_secs must be > 0".into()));
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn require_two_part_defaults_true() {
+        assert!(JanusConfig::default().require_two_part);
+        // the harness config disables it explicitly
+        let c = JanusConfig::from_toml_str(include_str!("../tests/fixtures/janus-check.toml")).unwrap();
+        assert!(!c.require_two_part);
+    }
+
+    #[test]
+    fn quorum_validation() {
+        assert!(JanusConfig::from_toml_str("quorum = 0").is_err());
+        assert!(JanusConfig::from_toml_str("quorum = 2").is_err(), "default rpc_url_envs has 1 entry");
+        assert!(JanusConfig::from_toml_str("rpc_url_envs = [\"A\",\"B\"]\nquorum = 2").is_ok());
+        assert!(JanusConfig::from_toml_str("rpc_url_envs = []").is_err());
     }
 }

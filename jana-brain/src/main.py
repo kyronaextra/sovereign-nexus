@@ -23,23 +23,19 @@ from w4roman_compiler import pb  # noqa: E402
 
 @dataclass(frozen=True)
 class Classification:
-    intent_class: str          # "purchase_data" | "purchase_service" | "unknown"
-    asset: str                 # e.g. "traffic_data"
+    intent_class: str
+    asset: str
     max_price_usdc: Optional[Decimal]
-    priority: str              # "low" | "normal" | "high"
+    priority: str
     allowed: bool = True
     reason: str = ""
 
 
 class SovereignLHook(Protocol):
-    """SovereignL policy hook. Return the (possibly modified) classification; set allowed=False to veto."""
-
     def __call__(self, query: str, c: Classification) -> Classification: ...
 
 
 class PassThroughSovereignL:
-    """Default SovereignL hook: vetoes unclassified intents. TODO: real SovereignL rules."""
-
     def __call__(self, query: str, c: Classification) -> Classification:
         if c.intent_class == "unknown":
             return replace(c, allowed=False, reason="SovereignL: unclassified intent")
@@ -58,8 +54,6 @@ _PRICE_USDC = re.compile(r"(\d+(?:\.\d{1,6})?)\s*usdc", re.I)
 
 
 class IntentClassifier:
-    """STUB keyword classifier. Swap for a model later; keep the Classification shape."""
-
     def __init__(self, sovereign_l: Optional[SovereignLHook] = None):
         self.sovereign_l = sovereign_l or PassThroughSovereignL()
 
@@ -90,8 +84,10 @@ def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: 
 
 def summary(r: pb.Receipt) -> dict:
     status = pb.SettlementStatus.Name(r.status).removeprefix("SETTLEMENT_STATUS_").lower()
+    # Fix 3: a reverted part has a real hash, so keep `reverted`. Confirmed / submitted / partial
+    # without a hash collapse to not_sent. Only confirmed/submitted move value.
     if status in ("confirmed", "submitted", "partial") and not r.tx_hash:
-        status = "not_sent"  # never report a payment without a real tx hash
+        status = "not_sent"
     return {
         "decree_id": r.decree_id.hex(), "status": status, "reason": pb.RejectionReason.Name(r.reason),
         "tx_hash": r.tx_hash or None, "amount_units": r.amount_units, "seller_id": r.seller_id,
