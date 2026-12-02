@@ -13,6 +13,7 @@ import (
 
 	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/config"
 	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/engine"
+	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/prices"
 	"github.com/kyronaextra/sovereign-nexus/imper-command/internal/tlsconf"
 	pb "github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/nexusv1"
 )
@@ -36,6 +37,14 @@ func main() {
 	}
 	defer conn.Close()
 	eng := engine.New(cfg, engine.GRPCVault{C: pb.NewJanusClient(conn)})
+
+	// Read-only live price feed (Coinbase, Polymarket, Arbitrum slot0). No trading.
+	// Default listen is loopback :57053; set HERMES_PRICES_ADDR=off to disable.
+	go func() {
+		if err := prices.New(prices.ConfigFromEnv()).Serve(); err != nil {
+			log.Printf("prices feed: %v", err)
+		}
+	}()
 
 	lis, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {

@@ -1,0 +1,35 @@
+[
+  {
+    "question": "Will the Fed decrease interest rates by 25 bps after the December 2026 meeting?",
+    "slug": "will-the-fed-decrease-interest-rates-by-25-bps-after-the-december-2026-meeting-20260729232808634",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.0005\", \"0.9995\"]",
+    "volume24hr": 2120208.151,
+    "volume": 18251368.362563998,
+    "closed": false,
+    "active": true,
+    "updatedAt": "2026-12-02T19:22:08.832997Z"
+  },
+  {
+    "question": "Will the Fed increase interest rates by 25 bps after the December 2026 meeting?",
+    "slug": "will-the-fed-increase-interest-rates-by-25-bps-after-the-december-2026-meeting-20260729232808636",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.9465\", \"0.0535\"]",
+    "volume24hr": 1356796.018726,
+    "volume": 18828316.321027,
+    "closed": false,
+    "active": true,
+    "updatedAt": "2026-12-02T19:22:08.832997Z"
+  },
+  {
+    "question": "Will the Fed increase interest rates by 50+ bps after the December 2026 meeting?",
+    "slug": "will-the-fed-increase-interest-rates-by-50-bps-after-the-december-2026-meeting-20260729232808637",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.0415\", \"0.9585\"]",
+    "volume24hr": 1307798.273488,
+    "volume": 16903213.638954002,
+    "closed": false,
+    "active": true,
+    "updatedAt": "2026-12-02T19:22:08.832997Z"
+  }
+]

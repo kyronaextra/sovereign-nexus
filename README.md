@@ -118,6 +118,10 @@ hosted backend), with a serverless static Mini App (`jana-brain/telegram_app/`) 
 through the existing JANA -> IMPER/HERMES -> JANUS path and need an owner Confirm; settlement stays off. See
 [`docs/TELEGRAM_BOT.md`](docs/TELEGRAM_BOT.md) and `scripts/telegram_bot.sh`.
 
+Read-only live quotes (`/price`) are served by IMPER/HERMES on loopback `:57053` from public Coinbase, Polymarket, and
+Arbitrum One (Uniswap v3) sources. Robinhood is not connected (official API needs an account). x402JANA has no market
+price. No trading. See [`docs/PRICE_FEEDS.md`](docs/PRICE_FEEDS.md).
+
 ## Safety defaults
 
 - Testnet only: JANUS allows chain `421614`. `allow_mainnet = false`; Arbitrum One (42161) is refused at startup unless explicitly enabled.

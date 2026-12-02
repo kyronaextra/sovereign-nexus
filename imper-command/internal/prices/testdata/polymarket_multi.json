@@ -1,0 +1,12 @@
+[
+  {
+    "question": "Which party wins the election?",
+    "slug": "which-party-wins-the-election",
+    "outcomes": "[\"Dem\",\"Rep\",\"Other\"]",
+    "outcomePrices": "[\"0.40\",\"0.55\",\"0.05\"]",
+    "volume24hr": 100.0,
+    "closed": false,
+    "active": true,
+    "updatedAt": "2026-12-02T19:00:00Z"
+  }
+]

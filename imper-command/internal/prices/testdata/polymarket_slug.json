@@ -1,0 +1,13 @@
+[
+  {
+    "question": "Will the Fed decrease interest rates by 25 bps after the December 2026 meeting?",
+    "slug": "will-the-fed-decrease-interest-rates-by-25-bps-after-the-december-2026-meeting-20260729232808634",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.0005\", \"0.9995\"]",
+    "volume24hr": 2120208.151,
+    "volume": 18251368.362563998,
+    "closed": false,
+    "active": true,
+    "updatedAt": "2026-12-02T19:22:08.832997Z"
+  }
+]

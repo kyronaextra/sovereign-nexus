@@ -12,7 +12,9 @@ from .core import BotCore, Reply
 log = logging.getLogger("jana.bot")
 COMMANDS = [("balance", "x402JANA + ETH of the JANA wallet"), ("receive", "make an x402 payment request"),
             ("payments", "recent payments + Lumina traces"), ("send", "send x402JANA (needs Confirm)"),
-            ("status", "gateway / JANUS / settlement state"), ("app", "open the JANA Mini App"), ("help", "list commands")]
+            ("status", "gateway / JANUS / settlement state"),
+            ("price", "live quotes (read-only, no trading)"),
+            ("app", "open the JANA Mini App"), ("help", "list commands")]
 
 
 def _markup(r: Reply):

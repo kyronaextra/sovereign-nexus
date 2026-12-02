@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from . import miniapp
 from .config import Redactor
+from . import prices as price_mod
 from .service import NotAuthorized, Service, UserError
 from .venice import ChatUnavailable, VeniceChat, extract_suggestion, looks_secret
 
@@ -21,6 +22,7 @@ HELP = (
     "/payments - recent received + sent payments with Lumina traces\n"
     "/send <0xaddress> <amount> - prepare a send (you must press Confirm)\n"
     "/status - gateway / JANUS health and the settlement switch\n"
+    "/price [symbol|polymarket <slug>] - live quotes (read-only, no trading)\n"
     "/addseller <id or @user> - authorize a seller (they must have sent /start)\n"
     "/removeseller <id or @user> - drop a seller\n"
     "/sellers - list authorized sellers and their wallets\n"
@@ -34,6 +36,7 @@ SELLER_HELP = (
     "/receive <amount> - ask a payer for that amount: they send 95% to you and a 5% platform fee to Kyleigh, as two transfers.\n"
     "/payments - your own payment requests only\n"
     "/status - gateway health (no owner wallet)\n"
+    "/price [symbol|polymarket <slug>] - live quotes (read-only, no trading)\n"
     "/help - this list\n\n"
     "You cannot /send, see the owner's balance, or change settings."
 )
@@ -46,7 +49,7 @@ PAYER_START = (
     "If you are a seller, the owner has to add you first (send /start so they can find your id)."
 )
 REFUSED = "This is a private bot. Not authorized."
-SELLER_REFUSED = "Sellers can create payment requests and check their own payments, but cannot send funds or see the owner's wallet. Try /receive, /payments, /setwallet, /status or /help."
+SELLER_REFUSED = "Sellers can create payment requests and check their own payments, but cannot send funds or see the owner's wallet. Try /receive, /payments, /setwallet, /status, /price or /help."
 PAYER_REFUSED = "This bot is only for paying a request. Open the payment link you were sent, or use /pay <request id>."
 
 
@@ -138,10 +141,11 @@ def pay_reply(r: dict) -> Reply:
 
 
 class BotCore:
-    def __init__(self, svc: Service, redact: Redactor | None = None, app_url="", chat: VeniceChat | None = None):
+    def __init__(self, svc: Service, redact: Redactor | None = None, app_url="", chat: VeniceChat | None = None, prices=None):
         self.svc = svc
         self.redact = redact or Redactor()
         self.chat = chat
+        self.prices = prices if prices is not None else price_mod.PriceClient()
         self._suggestions: dict[str, tuple[int, str, str, float]] = {}
         self._app_url = app_url if callable(app_url) else (lambda: app_url)   # re-read each time (tunnel URLs change)
 
@@ -206,7 +210,8 @@ class BotCore:
         if role == "seller":
             if cmd in ("/start", "/help"):
                 return Reply(("Welcome. You are an authorized seller.\n\n" if cmd == "/start" else "") + SELLER_HELP)
-            if cmd in ("/receive", "/payments", "/status", "/setwallet"):
+            # /price is read-only. /send, /balance, admin, chat and the Mini App stay locked.
+            if cmd in ("/receive", "/payments", "/status", "/setwallet", "/price"):
                 return await self._guarded(user_id, cmd, args)
             return Reply(SELLER_REFUSED)
         if cmd == "/start":
@@ -344,6 +349,12 @@ class BotCore:
             if not self.app_url:
                 return Reply("No Mini App URL is configured yet (JANA_BOT_APP_URL, see docs/TELEGRAM_BOT.md).")
             return Reply("Tap the button below the chat to open the JANA Mini App. It shows a read-only snapshot; forms go back through me.")
+        if cmd == "/price":
+            try:
+                text = await asyncio.to_thread(price_mod.handle_price, self.prices, args)
+            except price_mod.PriceError as e:
+                return Reply(str(e) + ". Nothing was traded.")
+            return Reply(text)
         return Reply("Unknown command. /help")
 
     async def handle_callback(self, user_id: int | None, data: str, private: bool = True, username: str | None = None) -> Reply:

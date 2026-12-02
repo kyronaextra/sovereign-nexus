@@ -21,7 +21,7 @@ rpc_url() { grep -E '^ARB_SEPOLIA_RPC_URL=' "$SECRETS/sovereign-nexus.env" 2>/de
 alive() { [ -f "$STATE/$1.pid" ] && kill -0 "$(cat "$STATE/$1.pid")" 2>/dev/null; }
 bot_env() {
   echo JANA_BOT_ENV_FILE="$ENV_FILES" JANA_BOT_STATE_DIR="$STATE" JANA_BOT_JANUS_BIN="$JANUS_BIN" JANUS_CONFIG="$ROOT/janus-vault/config/janus-telegram.toml" \
-       JANUS_DB_PATH="$STATE/janus-ledger.sqlite" JANUS_SETTLEMENT_ENABLED=false IMPER_ADDR=127.0.0.1:57051 JANUS_ADDR=127.0.0.1:57052 PYTHONPATH="$ROOT/jana-brain/src"
+       JANUS_DB_PATH="$STATE/janus-ledger.sqlite" JANUS_SETTLEMENT_ENABLED=false IMPER_ADDR=127.0.0.1:57051 JANUS_ADDR=127.0.0.1:57052 HERMES_PRICES_URL=http://127.0.0.1:57053 PYTHONPATH="$ROOT/jana-brain/src"
 }
 
 case "${1:-}" in
@@ -37,7 +37,7 @@ case "${1:-}" in
         JANUS_DB_PATH="$STATE/janus-ledger.sqlite" RUST_LOG=info nohup "$JANUS_BIN" serve >> "$STATE/janus.log" 2>&1 < /dev/null & echo $! > "$STATE/janus.pid")
     fi
     if ! alive imper; then
-      (cd "$ROOT/imper-command"; "${CLEAN[@]}" nohup "$IMPER_BIN" -config config/hermes.telegram.json >> "$STATE/imper.log" 2>&1 < /dev/null & echo $! > "$STATE/imper.pid")
+      (cd "$ROOT/imper-command"; "${CLEAN[@]}" HERMES_PRICES_ADDR=127.0.0.1:57053 nohup "$IMPER_BIN" -config config/hermes.telegram.json >> "$STATE/imper.log" 2>&1 < /dev/null & echo $! > "$STATE/imper.pid")
     fi
     sleep 1
     if ! alive bot; then

@@ -42,6 +42,8 @@ JANA **never signs**. A send is a W4Roman decree that goes JANA -> JANUS (regist
 | `JANA_BOT_STATE_DIR` | where the bot keeps its SQLite (requests, sends, daily totals). Default `~/jana-telegram-data`; the script uses `/workspace/sovereign-nexus/telegram-data` (git-ignored). |
 | `JANA_BOT_ENV_FILE` | `:`-separated env files to read (default: `sovereign-nexus.env`, then `jana-telegram.env`). Process env wins. |
 | `IMPER_ADDR`, `JANUS_ADDR` | gRPC addresses (defaults `127.0.0.1:57051`, `127.0.0.1:57052`). |
+| `HERMES_PRICES_URL` | HTTP URL of IMPER's read-only price feed (default `http://127.0.0.1:57053`). |
+| `HERMES_PRICES_ADDR` | IMPER listen address for that feed (default `127.0.0.1:57053`; `off` disables it). |
 
 Env files are parsed against an **allowlist of keys** (`config.py: ENV_FILE_KEYS`). `JANUS_SIGNER_PRIVATE_KEY` is not on it
 and is skipped even if present in the process env.
@@ -72,6 +74,7 @@ redactor and `httpx`/`telegram` loggers are held at WARNING (httpx would otherwi
 | `/payments` | received requests (pending / seen / received + tx), the bot's sends, and open parts from `janus-vault ledger-report` with **Lumina glyph traces** as JANUS emitted them (e.g. `S ↑ ◇ ↔ ⊛ ∅`). The bot never computes glyphs. |
 | `/send <0xaddr> <amount> [token]` | builds the payment and replies with a summary and **Confirm / Cancel** buttons. Only an owner Confirm executes it. |
 | `/status` | JANUS and IMPER reachable, chain RPC, settlement switch, caps and used, chat on/off. |
+| `/price [symbol\|polymarket <slug>]` | Read-only live quotes (Coinbase, Polymarket, Arbitrum WETH/USDC). Owner and authorized sellers. Stale quotes are labeled stale, never live. No trading. See `docs/PRICE_FEEDS.md`. |
 | `/app` | opens the Mini App (section 5). |
 
 **Send safety.** Refused: anything but a 0x address; zero/burn address; the token contract; JANA's own wallet; amounts with more
@@ -95,8 +98,8 @@ Three roles. Unknown users never see other people's requests, the owner's balanc
 
 | Role | Who | What they can do |
 |---|---|---|
-| **Owner** | `JANA_OWNER_TELEGRAM_ID` | Everything: /send (with Confirm), /balance, /receive, /payments, /status, /app, Venice chat, and seller admin (`/addseller`, `/removeseller`, `/sellers`). |
-| **Authorized seller** | Allowlist in `telegram-data/jana-bot.sqlite` (never in git). The owner adds someone who has already sent `/start` with `/addseller <telegram id or @username>`. | `/setwallet <0xaddr>` (EIP-55 checksum, Arbitrum Sepolia), `/receive`, `/payments` (their requests only), `/status` (no owner wallet), `/help`. **Never** `/send`, `/balance`, settings, the Mini App, or Venice chat (chat stays owner-only). |
+| **Owner** | `JANA_OWNER_TELEGRAM_ID` | Everything: /send (with Confirm), /balance, /receive, /payments, /status, /price, /app, Venice chat, and seller admin (`/addseller`, `/removeseller`, `/sellers`). |
+| **Authorized seller** | Allowlist in `telegram-data/jana-bot.sqlite` (never in git). The owner adds someone who has already sent `/start` with `/addseller <telegram id or @username>`. | `/setwallet <0xaddr>` (EIP-55 checksum, Arbitrum Sepolia), `/receive`, `/payments` (their requests only), `/status` (no owner wallet), `/price` (read-only quotes), `/help`. **Never** `/send`, `/balance`, settings, the Mini App, or Venice chat (chat stays owner-only). |
 | **Payer** | Anyone else | Only pay: `/pay <request id>` or the deep link `https://t.me/JANAX402_bot?start=pay_<requestid>`. That shows that one request's amount, pay-to addresses, QR(s) and status. Everything else gets a polite refusal. Request ids are 32 hex characters (128 bits), unguessable; a wrong id always looks the same. |
 
 ### Seller payouts (non-custodial 95/5)
