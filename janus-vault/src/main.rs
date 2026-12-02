@@ -1,25 +1,35 @@
 //! janus-vault entry point.
 //!
 //!   janus-vault serve                       gRPC server (default)
-//!   janus-vault check --decree F --proposal F [--proposal F ...] [--mock-chain F | --rpc-env NAME] [--config F]
+//!   janus-vault check --decree F --proposal F [...] [--mock-chain F | --rpc-env NAME] [--config F]
 //!                                           offline harness used by test-suite/: register one decree,
 //!                                           verify proposals, print JSON. ALWAYS verify-only: it can
 //!                                           never sign or send (DisabledSettler is hard-wired).
-//!   janus-vault probe [--rpc-env NAME]      read-only: chain id, USDC code size, decimals()
+//!   janus-vault probe [--rpc-env NAME] [--config F]
+//!                                           read-only, per endpoint (every `rpc_url_envs` entry, or
+//!                                           just NAME): chain id, USDC code size, decimals(), tip, and
+//!                                           whether all endpoints agree. Prints env NAMES only,
+//!                                           never URLs.
+//!   janus-vault ledger-report [--db F] [--config F]
+//!                                           read-only JSON of every reserved/submitted part (legacy
+//!                                           rows without payer / pinned nonce / raw tx flagged), for
+//!                                           the operator's stuck-tx procedure (cancel/replace is a
+//!                                           documented manual procedure, not a subcommand). Opens
+//!                                           the DB read-only; never writes, never touches an RPC.
 
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use janus_vault::chain::{AlloyChainReader, ChainReader, MockChain, UnavailableChain};
+use janus_vault::chain::{AlloyChainReader, ChainReader, MockChain, QuorumChainReader, UnavailableChain};
 use janus_vault::config::JanusConfig;
-use janus_vault::grpc::JanusService;
-use janus_vault::pb::janus_server::JanusServer;
+use janus_vault::grpc;
+use janus_vault::ledger::Ledger;
 use janus_vault::pb::{Receipt, RejectionReason, SettlementStatus};
 use janus_vault::settlement::{AlloySettler, DisabledSettler, Settler};
 use janus_vault::symmetry::USDC_ARBITRUM_SEPOLIA;
-use janus_vault::vault::{system_clock, Vault};
+use janus_vault::vault::{reconcile_startup, system_clock, Vault};
 
 type BoxErr = Box<dyn std::error::Error>;
 
@@ -32,10 +42,7 @@ fn flags(args: &[String], name: &str) -> Vec<String> {
 }
 
 fn load_cfg(args: &[String]) -> Result<JanusConfig, BoxErr> {
-    let path = flag(args, "--config")
-        .or_else(|| std::env::var("JANUS_CONFIG").ok())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "config/janus.toml".into());
+    let path = flag(args, "--config").or_else(|| std::env::var("JANUS_CONFIG").ok()).map(PathBuf::from).unwrap_or_else(|| "config/janus.toml".into());
     Ok(JanusConfig::load(Some(&path))?)
 }
 
@@ -62,11 +69,16 @@ fn chain_from_args(args: &[String], cfg: &JanusConfig) -> Result<Arc<dyn ChainRe
     if let Some(f) = flag(args, "--mock-chain") {
         return Ok(Arc::new(MockChain::from_json(&std::fs::read_to_string(f)?)?));
     }
-    let env = flag(args, "--rpc-env").unwrap_or_else(|| cfg.rpc_url_env.clone());
-    Ok(match AlloyChainReader::from_env(&env) {
-        Ok(r) => Arc::new(r),
-        Err(e) => Arc::new(UnavailableChain { reason: e }),
-    })
+    let envs = if let Some(one) = flag(args, "--rpc-env") { vec![one] } else { cfg.rpc_url_envs.clone() };
+    let mut readers: Vec<Arc<dyn ChainReader>> = vec![];
+    for env in &envs {
+        match AlloyChainReader::from_env(env) {
+            Ok(r) => readers.push(Arc::new(r)),
+            Err(e) => readers.push(Arc::new(UnavailableChain { reason: e })),
+        }
+    }
+    let quorum = cfg.quorum.min(readers.len().max(1));
+    Ok(Arc::new(QuorumChainReader::new(readers, quorum)?))
 }
 
 async fn check(args: &[String]) -> Result<(), BoxErr> {
@@ -77,7 +89,9 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
     let chain = chain_from_args(args, &cfg)?;
     // Hard-wired: the check harness can never sign or broadcast.
     let settler: Arc<dyn Settler> = Arc::new(DisabledSettler { reason: "check harness is verify-only".into() });
-    let vault = Vault::new(cfg, chain.clone(), settler, system_clock());
+    // Hermetic ledger: in-memory, so the verify-only harness never touches the server's DB.
+    let ledger = Ledger::open_memory().await?;
+    let vault = Vault::new(cfg, chain.clone(), settler, system_clock(), ledger);
     let decree = std::fs::read(flag(args, "--decree").ok_or("--decree required")?)?;
     let reg = vault.register_decree_bytes(&decree).await;
     let mut receipts = vec![];
@@ -85,21 +99,72 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
         let raw = std::fs::read(&p)?;
         receipts.push(receipt_json(&vault.verify_and_settle_bytes(&raw).await));
     }
-    println!("{}", serde_json::to_string_pretty(&json!({
-        "chain": chain.describe(),
-        "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message},
-        "receipts": receipts,
-    }))?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "chain": chain.describe(),
+            "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message},
+            "receipts": receipts,
+        }))?
+    );
     Ok(())
 }
 
 async fn probe(args: &[String]) -> Result<(), BoxErr> {
-    let env = flag(args, "--rpc-env").unwrap_or_else(|| "ARB_SEPOLIA_RPC_URL".into());
-    let r = AlloyChainReader::from_env(&env)?;
-    let id = r.chain_id().await?;
-    let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
-    let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
-    println!("{}", json!({"chain_id": id, "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"), "usdc_code_bytes": code, "usdc_decimals": dec}));
+    let envs = match flag(args, "--rpc-env") {
+        Some(one) => vec![one],
+        None => match flag(args, "--config") {
+            Some(_) => load_cfg(args)?.rpc_url_envs,
+            None => JanusConfig::default().rpc_url_envs,
+        },
+    };
+    let mut endpoints = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut all_ok = true;
+    for env in &envs {
+        let res = match AlloyChainReader::from_env(env) {
+            Err(e) => Err(e),
+            // Per-endpoint timeout so a hung RPC cannot block the probe forever.
+            Ok(r) => tokio::time::timeout(Duration::from_secs(10), async {
+                let id = r.chain_id().await?;
+                let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
+                let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
+                // Round 3: the confirmation-depth / reorg path needs the tip; probe it too.
+                let tip = r.latest_block().await?;
+                Ok::<_, janus_vault::chain::ChainError>((id, code, dec, tip))
+            })
+            .await
+            .map_err(|_| "probe timed out".to_string())
+            .and_then(|r| r.map_err(|e| e.to_string())),
+        };
+        // Env NAME only; errors are URL-redacted by the chain layer.
+        match res {
+            Ok((id, code, dec, tip)) => {
+                seen.insert((id, code, dec));
+                endpoints.push(json!({"env": env, "ok": true, "chain_id": id, "usdc_code_bytes": code, "usdc_decimals": dec, "latest_block": tip}));
+            }
+            Err(e) => {
+                all_ok = false;
+                endpoints.push(json!({"env": env, "ok": false, "error": janus_vault::chain::redact_urls(&e)}));
+            }
+        }
+    }
+    let agree = all_ok && seen.len() == 1;
+    let first = seen.iter().next().copied();
+    println!(
+        "{}",
+        json!({
+            "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"),
+            "chain_id": first.map(|f| f.0),
+            "usdc_code_bytes": first.map(|f| f.1),
+            "usdc_decimals": first.map(|f| f.2),
+            "endpoints": endpoints,
+            "all_agree": agree,
+        })
+    );
+    if !agree {
+        return Err("probe: an endpoint failed or endpoints disagree".into());
+    }
     Ok(())
 }
 
@@ -108,34 +173,108 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     let mock = std::env::var("JANUS_MOCK_CHAIN").ok().filter(|v| !v.is_empty());
     let chain: Arc<dyn ChainReader> = match &mock {
         Some(f) => Arc::new(MockChain::from_json(&std::fs::read_to_string(f)?)?),
-        None => match AlloyChainReader::from_env(&cfg.rpc_url_env) {
-            Ok(r) => Arc::new(r),
-            Err(e) => {
-                tracing::warn!("{e}: every proposal will be rejected ONCHAIN_RPC_UNAVAILABLE (fail closed)");
-                Arc::new(UnavailableChain { reason: e })
+        None => {
+            let mut readers: Vec<Arc<dyn ChainReader>> = vec![];
+            for env in &cfg.rpc_url_envs {
+                match AlloyChainReader::from_env(env) {
+                    Ok(r) => readers.push(Arc::new(r)),
+                    Err(e) => {
+                        tracing::warn!("{e}: every proposal will be rejected ONCHAIN_RPC_UNAVAILABLE (fail closed)");
+                        readers.push(Arc::new(UnavailableChain { reason: e }));
+                    }
+                }
             }
-        },
+            Arc::new(QuorumChainReader::new(readers, cfg.quorum)?)
+        }
     };
     let settler: Arc<dyn Settler> = if !cfg.settlement_enabled {
         Arc::new(DisabledSettler { reason: "settlement_enabled = false".into() })
     } else if !chain.is_real() {
+        // Defense in depth: AlloySettler::settle also refuses any non-Real attestation (fix B),
+        // and a reader that is not ALL-real (quorum mixing mock/unavailable) is not `Real`, so
+        // serve never even builds a signer unless every configured endpoint is a real RPC.
         Arc::new(DisabledSettler { reason: "no real RPC (mock/unavailable chain): settlement refused".into() })
     } else {
-        match AlloySettler::from_env(&cfg.rpc_url_env, &cfg.signer_key_env, Duration::from_secs(cfg.receipt_timeout_secs)) {
-            Ok(s) => Arc::new(s),
+        match AlloySettler::from_env(
+            &cfg.signer_key_env,
+            Duration::from_secs(cfg.receipt_timeout_secs),
+            Duration::from_millis(cfg.rpc_timeout_ms),
+            cfg.min_gas_wei,
+            chain.clone(),
+        ) {
+            Ok(s) => Arc::new(
+                s.with_fee_caps(cfg.max_fee_per_gas_wei, cfg.max_gas_limit)
+                    .with_confirmations(cfg.confirmations)
+                    .with_poll_interval(Duration::from_millis(cfg.receipt_poll_ms)),
+            ),
             Err(e) => {
                 tracing::warn!("settlement_enabled but signer unavailable: {e}; running verify-only");
                 Arc::new(DisabledSettler { reason: e })
             }
         }
     };
-    tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), "JANUS starting on {}", cfg.listen_addr);
+    // TLS material is loaded BEFORE anything else starts: a bad path fails startup (closed).
+    let tls = grpc::server_tls(&cfg)?;
+    tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), db = %cfg.db_path, tls = tls.is_some(), mtls = !cfg.tls_client_ca_path.trim().is_empty(), "JANUS starting on {}", cfg.listen_addr);
     let addr = cfg.listen_addr.parse()?;
-    let vault = Arc::new(Vault::new(cfg, chain, settler, system_clock()));
-    tonic::transport::Server::builder()
-        .add_service(JanusServer::new(JanusService { vault }))
-        .serve(addr)
-        .await?;
+    if let Some(dir) = std::path::Path::new(&cfg.db_path).parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let ledger = Ledger::open(&cfg.db_path).await?;
+    // Fix 4: prune on open, then at most once per interval.
+    let pruned = ledger.prune_expired_nonces(chrono::Utc::now().timestamp()).await?;
+    if pruned > 0 {
+        tracing::info!(pruned, "used_nonce pruned on startup");
+    }
+    let vault = Arc::new(Vault::new(cfg.clone(), chain, settler, system_clock(), ledger));
+    // Round 3: persisted decrees survive a restart (re-validated; expired/invalid ones skipped).
+    let (loaded, skipped) = vault.reload_decrees().await?;
+    tracing::info!(loaded, skipped, "decrees reloaded from ledger");
+    // Fix 2: reconcile on startup and periodically.
+    reconcile_startup(&vault).await;
+    {
+        let v = vault.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(v.config().reconcile_interval_secs));
+            tick.tick().await; // first tick fires immediately; skip
+            loop {
+                tick.tick().await;
+                let n = v.reconcile_once().await;
+                if n > 0 {
+                    tracing::info!(count = n, "reconciler: resolved parts");
+                }
+            }
+        });
+    }
+    // Fix 4: periodic prune.
+    {
+        let v = vault.clone();
+        let every = v.config().prune_interval_secs;
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(every));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let now = chrono::Utc::now().timestamp();
+                match v.prune_nonces(now).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(pruned = n, "used_nonce pruned"),
+                    Err(e) => tracing::warn!("prune: {e}"),
+                }
+            }
+        });
+    }
+    grpc::router(vault, tls)?.serve(addr).await?;
+    Ok(())
+}
+
+fn ledger_report(args: &[String]) -> Result<(), BoxErr> {
+    let db = match flag(args, "--db") {
+        Some(d) => d,
+        None => load_cfg(args)?.db_path,
+    };
+    let rows = Ledger::report_readonly(&db)?;
+    println!("{}", serde_json::to_string_pretty(&json!({ "db": db, "open_parts": rows }))?);
     Ok(())
 }
 
@@ -145,10 +284,13 @@ async fn main() -> Result<(), BoxErr> {
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+    // One rustls provider for every TLS user in the process (RPC client + gRPC server).
+    grpc::install_crypto_provider();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => check(&args).await,
         Some("probe") => probe(&args).await,
+        Some("ledger-report") => ledger_report(&args),
         Some("serve") | None => serve(&args).await,
         Some(other) => Err(format!("unknown command {other}").into()),
     }
