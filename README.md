@@ -7,6 +7,8 @@ only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP
 > **Status:** development / bridge phase. Nothing has ever been sent or settled. `settlement_enabled = false`.
 > No private key exists anywhere in this repo.
 
+Public site: [`site/`](site/) (JanaX402).
+
 ## The three tiers
 
 | Tier | Folder | Language | Job |

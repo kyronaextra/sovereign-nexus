@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Read-only Coinbase spot prices and Polymarket implied probabilities. Informational, not financial advice.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <title>Live markets · JanaX402</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="banner">
+    <p>Informational market data. Not financial advice. Not a recommendation to trade.</p>
+  </div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="">
+      <span class="brand-name">JanaX402</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/#what">What</a>
+      <a href="/#how">How</a>
+      <a href="/markets/" data-nav="/markets">Markets</a>
+      <a href="/streamers/" data-nav="/streamers">Streamers</a>
+      <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="/#what">What</a>
+        <a href="/#how">How</a>
+        <a href="/markets/" data-nav="/markets">Markets</a>
+        <a href="/streamers/" data-nav="/streamers">Streamers</a>
+        <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+      </nav>
+    </details>
+  </header>
+  <main id="content" class="wrap">
+    <header class="page-hero">
+      <p class="eyebrow">Read-only · your browser fetches the sources</p>
+      <h1>Live markets</h1>
+      <p class="lede">Public Coinbase prices and Polymarket implied probabilities. JanaX402 does not place orders and does not hold funds. These numbers are not advice.</p>
+      <p class="meta">Last page refresh: <time id="page-updated" datetime="">loading</time></p>
+      <button type="button" class="button secondary" id="refresh-markets">Refresh</button>
+    </header>
+
+    <section class="section" aria-labelledby="compare-title">
+      <h2 id="compare-title">Side by side, different questions</h2>
+      <div class="compare">
+        <article class="panel" id="compare-poly" aria-busy="true">
+          <h3>Prediction-market probabilities</h3>
+          <p>Loading public Polymarket data…</p>
+        </article>
+        <article class="panel" id="compare-spot" aria-busy="true">
+          <h3>Spot exchange prices</h3>
+          <p>Loading public Coinbase data…</p>
+        </article>
+      </div>
+      <div class="notes">
+        <h3>How the sources differ</h3>
+        <p>A Polymarket price is a contract that trades between 0 and 1. A reading of 0.62 means the market is trading as if that outcome has about a 62% chance. It is not the dollar price of a coin, and it is not a payout from JanaX402.</p>
+        <p>A Coinbase price is a spot exchange price in US dollars for one unit of BTC or ETH. It answers “what did this exchange last trade the asset at?” It does not answer “how likely is this event?”</p>
+        <p>The panels sit side by side so the difference stays obvious. They do not share a scale. A higher probability is not a higher coin price. JanaX402 did not produce either figure.</p>
+      </div>
+    </section>
+
+    <section class="section" id="polymarket">
+      <h2>Polymarket</h2>
+      <p>Active events ordered by 24-hour volume, from the public Gamma API. Implied probabilities, not payouts.</p>
+      <div id="poly-list" class="card-grid" aria-live="polite">
+        <p class="notice">Loading events…</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Robinhood</h2>
+      <article class="card placeholder-card">
+        <p class="eyebrow">Not connected</p>
+        <h3>Robinhood has no public chart API</h3>
+        <p>This card is a placeholder. Robinhood does not publish a public chart API, so this page cannot show Robinhood prices. Nothing here is a Robinhood quote, and there is no order ticket.</p>
+      </article>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/streamers/">For streamers</a>
+        <a href="/tracker/">Where's JANA</a>
+        <a href="/health.txt">Health</a>
+      </nav>
+      <p>Market data is informational and can be delayed or wrong. It is not financial advice and not a solicitation to trade. JanaX402 does not hold funds. Testnet token activity, if any, has no real-world value.</p>
+    </div>
+  </footer>
+  <script src="/js/config.js"></script>
+  <script src="/js/feeds.js"></script>
+  <script src="/js/markets.js"></script>
+  <script src="/js/site.js"></script>
+  <noscript><p class="wrap">Live numbers need JavaScript. The explanation above still applies.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Transparent JanaX402 stream overlay. Read-only prices and probabilities. Not financial advice.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'none'; object-src 'none'">
+  <title>JanaX402 overlay</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/overlay.css">
+</head>
+<body>
+  <main class="overlay" id="overlay">
+    <header class="ov-top">
+      <strong>JanaX402</strong>
+      <span>Testnet read · not advice</span>
+    </header>
+    <div class="tickers" id="tickers" aria-live="polite">
+      <div class="ticker"><span class="pair">BTC-USD</span><span>loading</span></div>
+      <div class="ticker"><span class="pair">ETH-USD</span><span>loading</span></div>
+    </div>
+    <div class="odds" id="odds">
+      <div class="notice">Loading public probabilities…</div>
+    </div>
+    <footer class="ov-foot">
+      <span id="stamp">—</span>
+      <span id="state">loading</span>
+    </footer>
+  </main>
+  <script src="/js/config.js"></script>
+  <script src="/js/feeds.js"></script>
+  <script src="/js/overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+:root {
+  color-scheme: dark;
+  --text: #f4f0e6;
+  --muted: #d9d0c2;
+  --brass: #e2b86a;
+  --mint: #9ddecb;
+  --card: rgba(12, 14, 18, 0.88);
+  --line: rgba(244, 240, 230, 0.16);
+  --sans: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+html[data-preview="1"] body {
+  min-height: 100vh;
+  background:
+    linear-gradient(45deg, #2a2a2a 25%, transparent 25%),
+    linear-gradient(-45deg, #2a2a2a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2a2a2a 75%),
+    linear-gradient(-45deg, transparent 75%, #2a2a2a 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+  background-color: #1a1a1a;
+}
+
+.overlay {
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.ov-top, .ov-foot, .ticker, .odd {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+html[data-theme="clear"] .ov-top,
+html[data-theme="clear"] .ov-foot,
+html[data-theme="clear"] .ticker,
+html[data-theme="clear"] .odd {
+  background: transparent;
+  border-color: transparent;
+  text-shadow: 0 1px 2px #000, 0 0 8px rgba(0, 0, 0, 0.85);
+}
+
+.ov-top, .ov-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.ov-top strong { font-family: Georgia, serif; font-size: 16px; }
+
+.ov-top span, .ov-foot { color: var(--muted); font-family: var(--mono); }
+
+.tickers, .odds { display: grid; gap: 6px; }
+
+.ticker, .odd {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 10px;
+}
+
+.ticker b, .odd b { font-family: var(--mono); font-weight: 650; }
+
+.pair { color: var(--brass); font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; }
+
+.q {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.up { color: var(--mint); }
+
+.notice {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(12, 14, 18, 0.88);
+  border: 1px dashed var(--line);
+  font-size: 13px;
+}
+
+:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+@media (min-width: 560px) {
+  .tickers { grid-template-columns: 1fr 1fr; }
+}
