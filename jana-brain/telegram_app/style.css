@@ -1,0 +1,12 @@
+:root{--bg:var(--tg-theme-bg-color,#0e0f14);--fg:var(--tg-theme-text-color,#eceef5);--hint:var(--tg-theme-hint-color,#8b90a3);--card:var(--tg-theme-secondary-bg-color,#171923);--btn:var(--tg-theme-button-color,#7c5cff);--btnfg:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif;padding-bottom:40px}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 4px}h1{margin:0;font-size:22px;letter-spacing:.12em}h2{font-size:14px;color:var(--hint);margin:18px 16px 6px;text-transform:uppercase}
+.pill{font-size:11px;padding:3px 8px;border-radius:99px;background:var(--card);color:var(--hint)}
+nav{display:flex;gap:6px;padding:8px 12px;position:sticky;top:0;background:var(--bg)}nav button{flex:1;background:var(--card);color:var(--hint);border:0;border-radius:10px;padding:9px 0}nav button.active{background:var(--btn);color:var(--btnfg)}
+main{padding:0 12px}.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0}.label{color:var(--hint);font-size:12px;margin-top:8px}.big{font-size:30px;font-weight:700}.mid{font-size:20px}
+.mono{font-family:ui-monospace,Menlo,monospace;word-break:break-all}.small{font-size:13px}.tiny{font-size:11px}.muted{color:var(--hint);margin-top:10px}
+input{width:100%;padding:11px;border-radius:10px;border:1px solid #2b2f40;background:var(--bg);color:var(--fg);font-size:15px;margin:6px 0 10px}
+button{background:var(--btn);color:var(--btnfg);border:0;border-radius:10px;padding:11px 14px;font-size:15px;width:100%}button.secondary{background:var(--card);color:var(--fg);border:1px solid #2b2f40}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;margin-top:12px}.hidden{display:none}.qr{background:#fff;border-radius:10px;padding:8px;width:220px;margin:0 auto}.qr svg{width:100%;height:auto;display:block}
+.list .item{background:var(--card);border-radius:12px;padding:10px 12px;margin:6px 0;font-size:13px}.glyph{font-size:16px;letter-spacing:.08em;margin-top:4px}
+.banner{margin:8px 12px;padding:10px;border-radius:10px;background:#3a2330;color:#ffb3c1;font-size:13px}.ok{color:#6fe3a0}.bad{color:#ff8a8a}pre{white-space:pre-wrap;word-break:break-all;margin:0;font:13px ui-monospace,monospace}

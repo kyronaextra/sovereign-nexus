@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>JANA</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<header><h1>JANA</h1><span class="pill" id="net">testnet only</span></header>
+<div id="banner" class="banner hidden"></div>
+<nav id="tabs">
+  <button data-tab="balance" class="active">Balance</button>
+  <button data-tab="receive">Receive</button>
+  <button data-tab="payments">Payments</button>
+  <button data-tab="send">Send</button>
+</nav>
+<main>
+  <section id="tab-balance">
+    <div class="card"><div class="label">x402JANA</div><div class="big" id="bal-token">…</div>
+      <div class="label">ETH (gas)</div><div class="mid" id="bal-eth">…</div>
+      <div class="label">JANA hot wallet</div><div class="mono small" id="bal-addr">…</div></div>
+    <div class="card" id="status-card"><div class="label">Gateway</div><div id="status-lines" class="small">…</div></div>
+    <div class="small muted" id="asof"></div>
+    <button id="refresh" class="secondary">Ask JANA to refresh</button>
+  </section>
+  <section id="tab-receive" class="hidden">
+    <div class="card"><label for="rx-amount">Amount (x402JANA)</label>
+      <input id="rx-amount" inputmode="decimal" placeholder="5">
+      <button id="rx-go">Create x402 request</button>
+      <div class="small muted">JANA replies in the chat with the request and a QR.</div></div>
+    <div class="card hidden" id="rx-out"><div class="label">Latest open request</div><div id="rx-qr" class="qr"></div>
+      <div class="label">Pay to</div><div class="mono small" id="rx-to"></div>
+      <div class="label">Amount</div><div id="rx-amt"></div>
+      <div class="label">Commitment (sha256)</div><div class="mono tiny" id="rx-commit"></div>
+      <div class="small muted">Nothing is received until a real on-chain transfer is seen. Check Payments.</div></div>
+  </section>
+  <section id="tab-payments" class="hidden">
+    <h2>Received</h2><div id="pay-received" class="list"></div>
+    <h2>Sent</h2><div id="pay-sent" class="list"></div>
+    <h2>JANUS ledger</h2><div id="pay-ledger" class="list"></div>
+  </section>
+  <section id="tab-send" class="hidden">
+    <div class="card" id="tx-form"><label for="tx-to">To (0x address)</label>
+      <input id="tx-to" class="mono" autocomplete="off" placeholder="0x…">
+      <label for="tx-amount">Amount (x402JANA)</label>
+      <input id="tx-amount" inputmode="decimal" placeholder="1">
+      <button id="tx-prepare">Send to JANA for review</button>
+      <div class="small muted">JANA replies in the chat with a summary and Confirm / Cancel buttons. This page cannot move money.</div></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

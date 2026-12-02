@@ -30,3 +30,6 @@ __pycache__/
 *.sqlite-wal
 *.sqlite-shm
 janus-vault/data/
+
+# JANA Telegram bot local state (never commit)
+telegram-data/

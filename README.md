@@ -111,6 +111,13 @@ checks every allowlisted token's code and decimals, and `DOMAIN_SEPARATOR` only 
 **ethers-rs → alloy.** The brief says `settlement.rs` uses ethers-rs. ethers-rs is deprecated; this repo
 fulfils that requirement with **alloy**, its maintained successor from the same maintainers.
 
+## Telegram front-end (JANA)
+
+`jana-brain/src/telegram_bot/` is an owner-only Telegram bot for JANA that runs inside the Nexus box (long polling, no webhook, no
+hosted backend), with a serverless static Mini App (`jana-brain/telegram_app/`) and an optional Venice chat layer. Sends go
+through the existing JANA -> IMPER/HERMES -> JANUS path and need an owner Confirm; settlement stays off. See
+[`docs/TELEGRAM_BOT.md`](docs/TELEGRAM_BOT.md) and `scripts/telegram_bot.sh`.
+
 ## Safety defaults
 
 - Testnet only: JANUS allows chain `421614`. `allow_mainnet = false`; Arbitrum One (42161) is refused at startup unless explicitly enabled.

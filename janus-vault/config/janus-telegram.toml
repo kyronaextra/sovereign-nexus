@@ -1,0 +1,26 @@
+# JANUS config for the JANA Telegram bot stack (testnet only). No secrets in this file.
+# Same safety posture as janus.toml: Arbitrum Sepolia only, settlement OFF. Only x402JANA is listed (a list
+# REPLACES the default), with caps in x402JANA base units (6 decimals). The bot enforces its own, matching caps
+# (JANA_BOT_MAX_PER_TX / JANA_BOT_MAX_DAILY); the stricter of the two wins.
+listen_addr = "127.0.0.1:57052"
+allowed_chain_ids = [421614]
+allow_mainnet = false
+settlement_enabled = false
+rpc_url_envs = ["ARB_SEPOLIA_RPC_URL"]
+quorum = 1
+signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+max_per_tx_units = 100000000     # 100 x402JANA
+max_daily_units  = 1000000000    # 1000 x402JANA
+first_part_bps = 1000
+require_two_part = true
+db_path = "data/janus-ledger.sqlite"   # run scripts override with JANUS_DB_PATH (telegram-data/, never committed)
+
+[[allowed_tokens]]
+chain_id = 421614
+address  = "0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"
+symbol   = "x402JANA"
+decimals = 6
+eip712_name = "x402JANA"
+eip712_version = "1"
+max_per_tx_units = 100000000
+max_daily_units  = 1000000000

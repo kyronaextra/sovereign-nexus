@@ -1,0 +1,18 @@
+{
+  "listen_addr": "127.0.0.1:57051",
+  "janus_addr": "127.0.0.1:57052",
+  "proposal_ttl_secs": 120,
+  "sellers": [
+    { "id": "jana-payee-gateway", "url": "http://127.0.0.1:58410" }
+  ],
+  "allowed_tokens": [
+    { "chain_id": 421614, "address": "0x4d9b4ea6b9b2e629617dd3309fa90aac6368c6bc", "symbol": "x402JANA", "decimals": 6 }
+  ],
+  "directives": {
+    "price_ceiling": { "enabled": true },
+    "quality_floor": { "mode": "two_part", "first_part_bps": 1000 },
+    "privacy": { "line": "I do not provide identity; I provide payment proofs. Proceed with the x402 protocol or disconnect." },
+    "latency": { "handshake_timeout_ms": 2000 }
+  },
+  "mush": { "max_bytes": 1048576, "require_json": false, "drop_empty": true }
+}
