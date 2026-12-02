@@ -1,0 +1,44 @@
+// Sovereign Nexus — shared-proto/lumina.proto
+// SL-X glyph state-machine definitions.
+//
+// *** PLACEHOLDER — OPEN QUESTION ***
+// The brief names "SL-X glyph state-machine definitions" but gives no glyphs, states, or rules.
+// Until Kyleigh defines them, this file models ONE assumed interpretation: a glyph is the lifecycle
+// state of a single W4Roman Decree. Nothing in settlement reads this file. Replace freely.
+//
+// Placeholder transitions (also encoded in janus-vault/src/lumina.rs):
+//   DRAFTED    -> REGISTERED            (JANA registered the decree with JANUS)
+//   REGISTERED -> PROPOSED | EXPIRED    (IMPER sent a SettlementProposal / decree timed out)
+//   PROPOSED   -> VERIFIED | REJECTED   (JANUS symmetry + on-chain check passed / failed)
+//   VERIFIED   -> SETTLED  | NOT_SENT   (real confirmed tx hash exists / nothing broadcast)
+//   terminal: SETTLED, NOT_SENT, REJECTED, EXPIRED
+syntax = "proto3";
+
+package lumina.v1;
+
+option go_package = "github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/luminav1;luminav1";
+
+enum GlyphState {
+  GLYPH_STATE_UNSPECIFIED = 0;
+  GLYPH_STATE_DRAFTED = 1;
+  GLYPH_STATE_REGISTERED = 2;
+  GLYPH_STATE_PROPOSED = 3;
+  GLYPH_STATE_VERIFIED = 4;
+  GLYPH_STATE_SETTLED = 5;
+  GLYPH_STATE_NOT_SENT = 6;
+  GLYPH_STATE_REJECTED = 7;
+  GLYPH_STATE_EXPIRED = 8;
+}
+
+message GlyphTransition {
+  bytes decree_id = 1;    // 16 bytes
+  GlyphState from_state = 2;
+  GlyphState to_state = 3;
+  int64 at_unix = 4;
+}
+
+message GlyphLedger {
+  bytes decree_id = 1;
+  GlyphState current = 2;
+  repeated GlyphTransition history = 3;
+}

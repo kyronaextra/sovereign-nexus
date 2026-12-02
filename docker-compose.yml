@@ -1,0 +1,45 @@
+# Sovereign Nexus — orchestrates the Python (JANA), Go (IMPER/HERMES) and Rust (JANUS) containers.
+# UNTESTED: Docker is not available on the build box, so this file and the Dockerfiles have never
+# been built or run. The same stack is exercised natively by scripts/e2e_local.sh.
+#
+# Testnet only. JANUS starts verify-only (settlement_enabled = false). Without ARB_SEPOLIA_RPC_URL,
+# JANUS rejects every proposal with ONCHAIN_RPC_UNAVAILABLE (fail closed).
+#
+#   cp .env.example .env
+#   docker compose up --build janus imper mockseller
+#   docker compose run --rm jana "buy traffic data under 0.10 USDC"
+services:
+  janus:
+    build: { context: ., dockerfile: janus-vault/Dockerfile }
+    env_file: .env
+    environment:
+      JANUS_LISTEN_ADDR: 0.0.0.0:50052
+      RUST_LOG: info
+    ports: ["127.0.0.1:50052:50052"]
+
+  mockseller:
+    build: { context: ., dockerfile: imper-command/Dockerfile }
+    entrypoint: ["/usr/local/bin/mockseller"]
+    env_file: .env
+    environment:
+      MOCK_SELLER_ADDR: 0.0.0.0:8402
+    ports: ["127.0.0.1:8402:8402"]
+
+  imper:
+    build: { context: ., dockerfile: imper-command/Dockerfile }
+    command: ["-config", "config/hermes.json"]
+    env_file: .env
+    environment:
+      HERMES_LISTEN_ADDR: 0.0.0.0:50051
+      JANUS_ADDR: janus:50052
+    depends_on: [janus, mockseller]
+    ports: ["127.0.0.1:50051:50051"]
+
+  jana:
+    build: { context: ., dockerfile: jana-brain/Dockerfile }
+    env_file: .env
+    environment:
+      IMPER_ADDR: imper:50051
+      JANUS_ADDR: janus:50052
+    depends_on: [imper, janus]
+    profiles: ["cli"]

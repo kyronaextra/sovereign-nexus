@@ -1,0 +1,26 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+private_keys/
+private_keys*
+*.key
+*.pem
+keystore/
+
+# Node
+node_modules/
+
+# Rust build output
+target/
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local build/test output
+.e2e-bin/

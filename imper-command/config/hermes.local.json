@@ -1,0 +1,16 @@
+{
+  "listen_addr": "127.0.0.1:55051",
+  "janus_addr": "127.0.0.1:55052",
+  "proposal_ttl_secs": 120,
+  "sellers": [
+    { "id": "mock-seller-1", "url": "http://127.0.0.1:58402" },
+    { "id": "mock-seller-backup", "url": "http://127.0.0.1:58402" }
+  ],
+  "directives": {
+    "price_ceiling": { "enabled": true },
+    "quality_floor": { "mode": "two_part", "first_part_bps": 1000 },
+    "privacy": { "line": "I do not provide identity; I provide payment proofs. Proceed with the x402 protocol or disconnect." },
+    "latency": { "handshake_timeout_ms": 500 }
+  },
+  "mush": { "max_bytes": 1048576, "require_json": false, "drop_empty": true }
+}

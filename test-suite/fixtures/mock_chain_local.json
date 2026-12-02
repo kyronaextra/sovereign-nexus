@@ -1,0 +1,9 @@
+{
+ "_comment": "MOCK Arbitrum Sepolia state for scripts/e2e_local.sh. Not a real chain. JANUS refuses to settle on a mock chain.",
+ "chain_id": 421614,
+ "contracts": {"0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d": 1800},
+ "decimals": {"0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d": 6},
+ "token_balances": {"0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d:0x00000000000000000000000000000000000000aa": "5000000"},
+ "eth_wei": {"0x00000000000000000000000000000000000000aa": "1000000000000000"},
+ "nonces": {"0x00000000000000000000000000000000000000aa": 7}
+}

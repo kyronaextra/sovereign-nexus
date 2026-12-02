@@ -1,0 +1,209 @@
+// Sovereign Nexus — shared-proto/nexus.proto
+// THE single source of truth for W4Roman Decrees (the "binary molds").
+//
+// W4Roman rules (brief §3.1):
+//   * Every transaction is a deterministic, binary-serialized Protobuf message. No probabilistic prompts.
+//   * NO free-text (string) field in any message that reaches settlement logic
+//     (W4RomanDecree, SettlementProposal, ProofRequirement, ReportedChainState).
+//     Addresses are raw 20-byte values, ids/nonces are fixed-length bytes, classes are enums.
+//   * JANUS parses these with a strict deserializer (janus-vault/src/parser.rs): unknown fields,
+//     duplicate fields, non-canonical encodings, wrong lengths and unknown enum values are rejected
+//     (the "Mush" filter at the wire level).
+//   * All USDC amounts are integer base units (USDC has 6 decimals): 0.10 USDC = 100000.
+//
+// Tier names: JANA (Python brain), IMPER (Go command layer — also called HERMES; same tier),
+// JANUS (Rust vault).
+syntax = "proto3";
+
+package nexus.v1;
+
+option go_package = "github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/nexusv1;nexusv1";
+
+// ---------------------------------------------------------------------------------------------
+// Enums (closed vocabularies instead of free text)
+// ---------------------------------------------------------------------------------------------
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_LOW = 1;
+  PRIORITY_NORMAL = 2;
+  PRIORITY_HIGH = 3;
+}
+
+enum IntentClass {
+  INTENT_CLASS_UNSPECIFIED = 0;
+  INTENT_CLASS_PURCHASE_DATA = 1;
+  INTENT_CLASS_PURCHASE_SERVICE = 2;
+}
+
+// OPEN QUESTION: the brief does not list the asset vocabulary. These four come from the v0 classifier.
+enum AssetClass {
+  ASSET_CLASS_UNSPECIFIED = 0;
+  ASSET_CLASS_TRAFFIC_DATA = 1;
+  ASSET_CLASS_WEATHER_DATA = 2;
+  ASSET_CLASS_PRICE_FEED = 3;
+  ASSET_CLASS_COMPUTE = 4;
+}
+
+enum ProofType {
+  PROOF_TYPE_UNSPECIFIED = 0;
+  PROOF_TYPE_HASH = 1;      // seller commits to sha256 of the full payload before payment
+  PROOF_TYPE_TWO_PART = 2;  // small first payment, remainder only after the proof checks out
+}
+
+// ---------------------------------------------------------------------------------------------
+// W4Roman Decree messages (reach settlement logic: NO string fields allowed here)
+// ---------------------------------------------------------------------------------------------
+
+// JANA -> JANUS (Janus.RegisterDecree, directly, so JANUS never trusts IMPER alone)
+// JANA -> IMPER (Imper.SubmitDecree)
+message W4RomanDecree {
+  uint32 version = 1;              // must be 1
+  bytes decree_id = 2;             // exactly 16 bytes (random, chosen by JANA)
+  IntentClass intent_class = 3;
+  AssetClass asset = 4;
+  Priority priority = 5;
+  uint64 max_price_units = 6;      // hard price ceiling, USDC base units
+  int64 expires_at_unix = 7;       // decree void after this time
+  uint64 chain_id = 8;             // 421614 = Arbitrum Sepolia
+  bytes token_address = 9;         // exactly 20 bytes; must be Circle USDC for chain_id
+  bytes payer_address = 10;        // exactly 20 bytes; the USER-controlled address (non-custodial)
+  bytes merchant_address = 11;     // empty = not pinned; else exactly 20 bytes and the proposal must match
+}
+
+message ProofRequirement {
+  ProofType type = 1;
+  bytes sha256_commitment = 2;     // exactly 32 bytes
+}
+
+// What IMPER *claims* about chain state. JANUS NEVER trusts these values: it reads the chain itself
+// and rejects if IMPER's claim disagrees (Ghost Balance / Lying Gateway detection).
+message ReportedChainState {
+  uint64 chain_id = 1;
+  uint64 payer_usdc_units = 2;
+  uint64 payer_nonce = 3;
+}
+
+// IMPER -> JANUS (Janus.VerifyAndSettle)
+message SettlementProposal {
+  uint32 version = 1;              // must be 1
+  bytes decree_id = 2;             // exactly 16 bytes; must match a decree JANA registered with JANUS
+  bytes merchant_address = 3;      // exactly 20 bytes
+  uint64 amount_units = 4;
+  uint64 chain_id = 5;
+  bytes token_address = 6;         // exactly 20 bytes
+  ProofRequirement proof = 7;      // required (Quality Floor)
+  bytes proposal_nonce = 8;        // exactly 16 bytes; JANUS rejects replays
+  int64 deadline_unix = 9;
+  uint32 part = 10;                // 1..total_parts
+  uint32 total_parts = 11;         // 1 or 2
+  ReportedChainState reported = 12; // optional; if present it must match JANUS's own RPC reads
+}
+
+// ---------------------------------------------------------------------------------------------
+// Results (JANUS output; never parsed by settlement logic)
+// ---------------------------------------------------------------------------------------------
+
+// Typed rejection reasons. JANUS fails CLOSED: any error maps to one of these and nothing is sent.
+enum RejectionReason {
+  REJECTION_REASON_UNSPECIFIED = 0;     // = no rejection
+  // Wire / parser (Mush filter)
+  PARSE_MALFORMED = 1;
+  PARSE_UNKNOWN_FIELD = 2;
+  PARSE_NON_CANONICAL = 3;              // duplicate fields, explicit defaults, out-of-order fields
+  PARSE_BAD_VERSION = 4;
+  PARSE_BAD_LENGTH = 5;
+  PARSE_UNKNOWN_ENUM = 6;
+  PARSE_TOO_LARGE = 7;
+  PARSE_MISSING_FIELD = 8;
+  // Offline symmetry (proposal vs registered decree vs JANUS config)
+  DECREE_NOT_REGISTERED = 20;
+  DECREE_ALREADY_REGISTERED = 21;
+  DECREE_EXPIRED = 22;
+  AMOUNT_ZERO = 23;
+  AMOUNT_OVER_MAX_PRICE = 24;
+  MERCHANT_INVALID = 25;
+  MERCHANT_DENYLISTED = 26;
+  MERCHANT_MISMATCH = 27;
+  CHAIN_NOT_ALLOWED = 28;
+  CHAIN_MISMATCH = 29;
+  TOKEN_NOT_CANONICAL_USDC = 30;
+  TOKEN_MISMATCH = 31;
+  DEADLINE_INVALID = 32;
+  NONCE_REPLAY = 33;
+  PER_TX_LIMIT = 34;
+  DAILY_LIMIT = 35;
+  PART_INVALID = 36;
+  PROOF_INVALID = 37;
+  PAYER_INVALID = 38;
+  // Independent on-chain check (JANUS's own RPC; fail closed)
+  ONCHAIN_RPC_UNAVAILABLE = 50;
+  ONCHAIN_CHAIN_ID_MISMATCH = 51;
+  ONCHAIN_TOKEN_NO_CODE = 52;
+  ONCHAIN_DECIMALS_MISMATCH = 53;
+  ONCHAIN_INSUFFICIENT_USDC = 54;
+  ONCHAIN_INSUFFICIENT_GAS = 55;
+  ONCHAIN_MERCHANT_IS_CONTRACT = 56;
+  GHOST_BALANCE = 57;                   // IMPER-reported USDC balance != on-chain balance
+  REPORTED_CHAIN_MISMATCH = 58;         // IMPER-reported chain id != on-chain chain id
+  REPORTED_NONCE_MISMATCH = 59;         // IMPER-reported payer nonce != on-chain nonce
+}
+
+enum SettlementStatus {
+  SETTLEMENT_STATUS_UNSPECIFIED = 0;
+  SETTLEMENT_STATUS_NOT_SENT = 1;   // default: no real tx hash exists
+  SETTLEMENT_STATUS_SUBMITTED = 2;  // tx hash exists, not yet confirmed
+  SETTLEMENT_STATUS_CONFIRMED = 3;  // tx hash confirmed on chain (receipt status = success)
+  SETTLEMENT_STATUS_REJECTED = 4;   // refused by JANUS; nothing sent
+}
+
+message SymmetryCheck {
+  string name = 1;                  // output only (human-readable check name)
+  bool passed = 2;
+  RejectionReason reason = 3;
+}
+
+message SymmetryResult {
+  bool ok = 1;
+  bool onchain_checked = 2;         // true only if JANUS's own RPC check ran and passed
+  repeated SymmetryCheck checks = 3;
+}
+
+message Payment {
+  uint32 part = 1;
+  uint64 amount_units = 2;
+  string tx_hash = 3;               // empty unless a real tx hash exists
+  SettlementStatus status = 4;
+}
+
+// JANUS -> IMPER (per proposal) and IMPER -> JANA (final)
+message Receipt {
+  bytes decree_id = 1;
+  SettlementStatus status = 2;
+  RejectionReason reason = 3;
+  string tx_hash = 4;               // empty unless a real tx hash exists
+  uint64 amount_units = 5;          // total actually sent (0 unless confirmed/submitted with a hash)
+  SymmetryResult symmetry = 6;
+  repeated Payment payments = 7;
+  bytes data = 8;                   // cleaned asset (IMPER Mush data filter output)
+  string seller_id = 9;
+  string message = 10;              // human-readable, output only
+  uint64 chain_id = 11;
+}
+
+message RegisterDecreeResponse {
+  bool accepted = 1;
+  RejectionReason reason = 2;
+  string message = 3;               // output only
+}
+
+// Implemented by IMPER / HERMES (Go).
+service Imper {
+  rpc SubmitDecree(W4RomanDecree) returns (Receipt);
+}
+
+// Implemented by JANUS (Rust). Requests are decoded with JANUS's strict W4Roman codec.
+service Janus {
+  rpc RegisterDecree(W4RomanDecree) returns (RegisterDecreeResponse);
+  rpc VerifyAndSettle(SettlementProposal) returns (Receipt);
+}

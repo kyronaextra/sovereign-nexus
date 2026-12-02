@@ -1,0 +1,5 @@
+grpcio>=1.66
+protobuf>=5.28
+# dev / tests / regenerating stubs
+grpcio-tools>=1.66
+pytest>=8

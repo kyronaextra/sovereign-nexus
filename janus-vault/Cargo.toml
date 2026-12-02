@@ -1,0 +1,30 @@
+[package]
+name = "janus-vault"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.88"
+description = "JANUS (The Law): Sovereign Nexus vault. Strict W4Roman parser, Symmetry Verification with a mandatory independent on-chain check, USDC settlement on Arbitrum via alloy"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "janus_vault"
+path = "src/lib.rs"
+
+[[bin]]
+name = "janus-vault"
+path = "src/main.rs"
+
+[dependencies]
+# alloy is the maintained successor to the deprecated ethers-rs (the brief's "ethers-rs").
+alloy = { version = "1", default-features = false, features = ["std", "providers", "provider-http", "signer-local", "sol-types", "contract", "network", "reqwest-rustls-tls", "rpc-types"] }
+tonic = "0.12"
+prost = "0.13"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
