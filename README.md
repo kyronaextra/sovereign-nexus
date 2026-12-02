@@ -104,17 +104,17 @@ ARB_SEPOLIA_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc ./test-suite/symmetry
 ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, USDC code size, decimals
 ```
 
-## Test results (2026-12-02, build box, after Venice round 1)
+## Test results (2026-12-02, build box, after Venice round 3)
 
 | Suite | Result |
 |---|---|
-| JANUS `cargo test` | **68 passed** (18 unit: ledger/split/settler, 10 parser, 35 symmetry/on-chain/two-part/restart, 5 compile_fail doctests) |
-| IMPER/HERMES `go test ./...` | **31 passed** |
-| JANA `pytest` | **11 passed** |
-| `lying_gateway_test.sh` (mock chain) | **21/21 PASS** |
-| `mush_injection_test.sh` (mock chain) | **16/16 PASS** |
-| `ghost_balance_test.sh` (mock chain) | **9/9 PASS** |
-| Same scripts, real Arbitrum Sepolia, read-only | not re-run after round 1 (last run: lying 13 PASS + 4 SKIP, mush 16, ghost 4 + 5 SKIP) |
+| JANUS `cargo test` | **138 passed** (55 lib unit, 10 parser, 50 symmetry/vault, 14 round-3, 2 harness flows, 2 mTLS, 5 compile_fail doctests) |
+| JANUS `cargo fmt --check`, `cargo clippy --all-targets -D warnings` | clean |
+| IMPER/HERMES `gofmt`, `go vet`, `go test ./...` | **43 passed** |
+| JANA `pytest` | **15 passed** |
+| `lying_gateway_test.sh` / `mush_injection_test.sh` / `ghost_balance_test.sh` (mock) | **21/21**, **16/16**, **9/9** |
+| Same scripts, real Arbitrum Sepolia, read-only | **38 + 4 skip**, **32**, **13 + 5 skip**, 0 fail (skips need a state only the mock can fake) |
+| `janus-vault probe` (read-only) | chain 421614, USDC code 1798 bytes, decimals 6, tip readable, all endpoints agree |
 | `scripts/e2e_local.sh` | JANA→IMPER→mock seller→JANUS: `not_sent`, `symmetry_ok: true`, `onchain_checked: true`; Mush over gRPC refused (`PARSE_UNKNOWN_FIELD`) |
 
 ## Round 1 hardening (Venice review fixes)
@@ -144,7 +144,7 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 - Venice.ai ZK routing: interface only (`routing.go`), returns `ErrZKRoutingNotImplemented`.
 - zk-STARKs, zkVM proof of JANUS, zkTLS: not started (`docs/ZK-ROADMAP.md`).
 - JANUS reloads persisted decrees on startup (round 3); the spend ledger is durable SQLite.
-- `AlloySettler` (the code that would sign and send) has never run.
+- `AlloySettler` (the code that would sign and send) has never run against a real chain (only against local fake JSON-RPC endpoints). The first real run is the supervised testnet send in `docs/OPERATIONS.md`.
 - `lumina.proto` SL-X glyph state machine is a placeholder.
 
 ## Open questions
