@@ -15,6 +15,7 @@ use std::time::Duration;
 use janus_vault::chain::{AlloyChainReader, ChainReader, MockChain, UnavailableChain};
 use janus_vault::config::JanusConfig;
 use janus_vault::grpc::JanusService;
+use janus_vault::ledger::Ledger;
 use janus_vault::pb::janus_server::JanusServer;
 use janus_vault::pb::{Receipt, RejectionReason, SettlementStatus};
 use janus_vault::settlement::{AlloySettler, DisabledSettler, Settler};
@@ -77,7 +78,10 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
     let chain = chain_from_args(args, &cfg)?;
     // Hard-wired: the check harness can never sign or broadcast.
     let settler: Arc<dyn Settler> = Arc::new(DisabledSettler { reason: "check harness is verify-only".into() });
-    let vault = Vault::new(cfg, chain.clone(), settler, system_clock());
+    // Hermetic ledger: a fresh temp DB per run so the harness never touches the server DB.
+    let db = std::env::temp_dir().join(format!("janus-check-{}-{}.sqlite", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let ledger = Ledger::open(&db.to_string_lossy())?;
+    let vault = Vault::new(cfg, chain.clone(), settler, system_clock(), ledger);
     let decree = std::fs::read(flag(args, "--decree").ok_or("--decree required")?)?;
     let reg = vault.register_decree_bytes(&decree).await;
     let mut receipts = vec![];
@@ -90,16 +94,21 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
         "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message},
         "receipts": receipts,
     }))?);
+    let _ = std::fs::remove_file(&db);
     Ok(())
 }
 
 async fn probe(args: &[String]) -> Result<(), BoxErr> {
     let env = flag(args, "--rpc-env").unwrap_or_else(|| "ARB_SEPOLIA_RPC_URL".into());
     let r = AlloyChainReader::from_env(&env)?;
-    let id = r.chain_id().await?;
-    let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
-    let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
-    println!("{}", json!({"chain_id": id, "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"), "usdc_code_bytes": code, "usdc_decimals": dec}));
+    // Wrap the whole probe so a hung RPC cannot block forever.
+    let out = tokio::time::timeout(Duration::from_secs(10), async {
+        let id = r.chain_id().await?;
+        let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
+        let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
+        Ok::<_, janus_vault::chain::ChainError>((id, code, dec))
+    }).await.map_err(|_| "probe timed out")??;
+    println!("{}", json!({"chain_id": out.0, "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"), "usdc_code_bytes": out.1, "usdc_decimals": out.2}));
     Ok(())
 }
 
@@ -118,10 +127,14 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     };
     let settler: Arc<dyn Settler> = if !cfg.settlement_enabled {
         Arc::new(DisabledSettler { reason: "settlement_enabled = false".into() })
-    } else if !chain.is_real() {
-        Arc::new(DisabledSettler { reason: "no real RPC (mock/unavailable chain): settlement refused".into() })
     } else {
-        match AlloySettler::from_env(&cfg.rpc_url_env, &cfg.signer_key_env, Duration::from_secs(cfg.receipt_timeout_secs)) {
+        // (B) The mock guard now lives inside AlloySettler; no separate branch here.
+        match AlloySettler::from_env(
+            &cfg.rpc_url_env, &cfg.signer_key_env,
+            Duration::from_secs(cfg.receipt_timeout_secs),
+            Duration::from_millis(cfg.rpc_timeout_ms),
+            chain.clone(),
+        ) {
             Ok(s) => Arc::new(s),
             Err(e) => {
                 tracing::warn!("settlement_enabled but signer unavailable: {e}; running verify-only");
@@ -129,9 +142,10 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
             }
         }
     };
-    tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), "JANUS starting on {}", cfg.listen_addr);
+    tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), db = %cfg.db_path, "JANUS starting on {}", cfg.listen_addr);
     let addr = cfg.listen_addr.parse()?;
-    let vault = Arc::new(Vault::new(cfg, chain, settler, system_clock()));
+    let ledger = Ledger::open(&cfg.db_path)?;
+    let vault = Arc::new(Vault::new(cfg, chain, settler, system_clock(), ledger));
     tonic::transport::Server::builder()
         .add_service(JanusServer::new(JanusService { vault }))
         .serve(addr)

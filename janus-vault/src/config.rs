@@ -36,6 +36,10 @@ pub struct JanusConfig {
     pub signer_key_env: String,
     /// Seconds to wait for a receipt before reporting `submitted`.
     pub receipt_timeout_secs: u64,
+    /// Part 1 of a two-part payment, in basis points of the total (IMPER splits; JANUS re-checks).
+    pub first_part_bps: u64,
+    /// SQLite file holding the ledger (nonces, per-decree spend, daily spend). Persisted.
+    pub db_path: String,
 }
 
 impl Default for JanusConfig {
@@ -54,6 +58,8 @@ impl Default for JanusConfig {
             rpc_url_env: "ARB_SEPOLIA_RPC_URL".into(),
             signer_key_env: "JANUS_SIGNER_PRIVATE_KEY".into(),
             receipt_timeout_secs: 60,
+            first_part_bps: 1000,
+            db_path: "janus-ledger.sqlite".into(),
         }
     }
 }
@@ -87,6 +93,11 @@ impl JanusConfig {
         }
         if let Ok(v) = std::env::var("JANUS_SETTLEMENT_ENABLED") {
             c.settlement_enabled = v.eq_ignore_ascii_case("true") || v == "1";
+        }
+        if let Ok(v) = std::env::var("JANUS_DB_PATH") {
+            if !v.is_empty() {
+                c.db_path = v;
+            }
         }
         c.validate()?;
         Ok(c)
@@ -126,6 +137,12 @@ impl JanusConfig {
         }
         if self.rpc_timeout_ms == 0 {
             return Err(ConfigError::Invalid("rpc_timeout_ms must be > 0".into()));
+        }
+        if self.first_part_bps == 0 || self.first_part_bps >= 10_000 {
+            return Err(ConfigError::Invalid("first_part_bps must be between 1 and 9999".into()));
+        }
+        if self.db_path.trim().is_empty() {
+            return Err(ConfigError::Invalid("db_path must not be empty".into()));
         }
         Ok(())
     }

@@ -3,7 +3,7 @@ module github.com/kyronaextra/sovereign-nexus/imper-command
 go 1.26.0
 
 require (
-	github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go v0.0.0
+	github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go v0.0.1
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )

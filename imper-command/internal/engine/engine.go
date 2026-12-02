@@ -85,6 +85,27 @@ func sent(s pb.SettlementStatus) bool {
 	return s == pb.SettlementStatus_SETTLEMENT_STATUS_CONFIRMED
 }
 
+// recordPart appends a payment to the receipt and, when it carries a real tx hash, folds the
+// amount into the receipt total. Called for every JANUS reply so a later failure cannot erase an
+// earlier confirmed part.
+func (e *Engine) recordPart(out *pb.Receipt, part uint32, r *pb.Receipt) {
+	out.Payments = append(out.Payments, &pb.Payment{
+		Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus(),
+	})
+	if r.GetTxHash() != "" {
+		out.TxHash = r.GetTxHash()
+		out.AmountUnits += r.GetAmountUnits()
+	}
+}
+
+// markPartial promotes NOT_SENT to PARTIAL when at least one earlier part already confirmed.
+func markPartial(out *pb.Receipt) {
+	if out.AmountUnits == 0 {
+		return
+	}
+	out.Status = pb.SettlementStatus_SETTLEMENT_STATUS_PARTIAL
+}
+
 // SubmitDecree implements the Imper gRPC service.
 func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Receipt, error) {
 	out := &pb.Receipt{DecreeId: in.GetDecreeId(), ChainId: in.GetChainId(), Status: pb.SettlementStatus_SETTLEMENT_STATUS_NOT_SENT}
@@ -150,23 +171,23 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		}
 		r, err := e.Vault.VerifyAndSettle(ctx, prop)
 		if err != nil {
+			// JANUS unreachable mid-flight: keep whatever earlier parts already confirmed.
+			markPartial(out)
 			out.Message = fmt.Sprintf("JANUS unavailable on part %d: %v", part, err)
-			return out, nil // status stays not_sent unless an earlier part confirmed
+			return out, nil
 		}
 		out.Symmetry = r.GetSymmetry()
 		out.Reason = r.GetReason()
-		out.Payments = append(out.Payments, &pb.Payment{Part: part, AmountUnits: r.GetAmountUnits(), TxHash: r.GetTxHash(), Status: r.GetStatus()})
-		if r.GetTxHash() != "" {
-			out.TxHash = r.GetTxHash()
-		}
+		e.recordPart(out, part, r)
 		if !sent(r.GetStatus()) {
 			if out.AmountUnits == 0 {
 				out.Status = r.GetStatus()
+			} else {
+				markPartial(out)
 			}
 			out.Message = fmt.Sprintf("part %d/%d: %s", part, len(parts), r.GetMessage())
 			return out, nil
 		}
-		out.AmountUnits += r.GetAmountUnits()
 		out.Status = r.GetStatus()
 
 		body, err := e.Client.Fetch(ctx, deal.Seller.URL, asset, imper.PaymentPayload{

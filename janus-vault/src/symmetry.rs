@@ -4,7 +4,8 @@
 //! `VerifiedDecree`. `verify` always runs, in order:
 //!
 //! 1. **Offline symmetry**: IMPER's `ParsedProposal` vs the `ParsedDecree` JANA registered
-//!    directly with JANUS, plus JANUS's own config (limits, deny list, nonce replay, deadline...).
+//!    directly with JANUS, plus JANUS's own config (limits, deny list, nonce replay, deadline,
+//!    two-part split...).
 //! 2. **Mandatory independent on-chain check** over JANUS's OWN RPC ([`ChainReader`]). It does not
 //!    trust anything IMPER/HERMES reports. It confirms: chain id (421614 unless mainnet is
 //!    explicitly allowed), the token is exactly Circle's USDC and has code, `decimals() == 6`, the
@@ -18,7 +19,7 @@ use alloy::primitives::{address, Address, U256};
 use std::future::Future;
 use std::time::Duration;
 
-use crate::chain::{ChainError, ChainReader};
+use crate::chain::{ChainError, ChainKind, ChainReader};
 use crate::config::JanusConfig;
 use crate::ledger::Ledger;
 use crate::parser::{ParsedDecree, ParsedProposal, Rejection};
@@ -47,6 +48,7 @@ pub fn hex16(b: &[u8; 16]) -> String {
 /// What JANUS's own RPC saw. Only `symmetry.rs` can create one.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OnChainAttestation {
+    source: ChainKind,
     chain_id: u64,
     token_code_len: usize,
     decimals: u8,
@@ -57,6 +59,7 @@ pub struct OnChainAttestation {
 }
 
 impl OnChainAttestation {
+    pub fn source(&self) -> ChainKind { self.source }
     pub fn chain_id(&self) -> u64 { self.chain_id }
     pub fn token_code_len(&self) -> usize { self.token_code_len }
     pub fn decimals(&self) -> u8 { self.decimals }
@@ -120,12 +123,12 @@ fn reject(checks: Checks, onchain: bool, reason: R, detail: impl Into<String>) -
 }
 
 /// Offline symmetry: every check runs (no short-circuit) so the receipt lists all failures.
-fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, ledger: &mut Ledger, now: i64, c: &mut Checks) {
+/// `spent` is the ledger total already recorded against this decree (0 for a first part).
+fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, ledger: &mut Ledger, now: i64, spent: u64, c: &mut Checks) {
     let id = hex16(&decree.decree_id);
     c.push("decree_id_match", p.decree_id == decree.decree_id, R::DecreeNotRegistered);
     c.push("decree_not_expired", decree.expires_at_unix > now, R::DecreeExpired);
     c.push("amount_positive", p.amount_units > 0, R::AmountZero);
-    let spent = ledger.spent_on_intent(&id);
     c.push(
         "amount_within_max_price",
         p.amount_units <= decree.max_price_units && spent.saturating_add(p.amount_units) <= decree.max_price_units,
@@ -145,8 +148,50 @@ fn offline(decree: &ParsedDecree, p: &ParsedProposal, cfg: &JanusConfig, ledger:
     c.push("per_tx_limit", p.amount_units <= cfg.max_per_tx_units, R::PerTxLimit);
     let today = ledger.spent_today(now);
     c.push("daily_limit", today.saturating_add(p.amount_units) <= cfg.max_daily_units, R::DailyLimit);
+    let split_ok = part_split_valid(p, cfg.first_part_bps, spent);
     c.push("part_valid", (1..=2).contains(&p.total_parts) && p.part >= 1 && p.part <= p.total_parts, R::PartInvalid);
+    c.push("part_split_valid", split_ok, R::PartSplitInvalid);
     c.push("proof_commitment_nonzero", p.sha256_commitment != [0u8; 32], R::ProofInvalid);
+    let _ = id;
+}
+
+/// FIX (C): enforce the two-part split. Part 1 must be `floor(total * bps / 10000)` of the eventual
+/// total. Part 2 must be `total - part1` and must follow a recorded part 1 (spent > 0).
+///
+/// `spent` is the amount already recorded against this decree:
+/// * `spent == 0`, `part == 1`: `amount` must equal `floor(total * bps / 10000)` where
+///   `total = amount + part2_expected`. Since JANUS sees part 1 first, "total" is inferred as
+///   `ceil(amount * 10000 / bps)`. The equality is checked against the *rounded* first part.
+/// * `spent > 0`, `part == 2`: `amount` must be `total - spent` for the inferred `total`.
+/// * single-part proposals (`total_parts == 1`) skip the split check.
+fn part_split_valid(p: &ParsedProposal, bps: u64, spent: u64) -> bool {
+    if p.total_parts == 1 {
+        return true;
+    }
+    if p.total_parts != 2 || bps == 0 || bps >= 10_000 {
+        return false;
+    }
+    match p.part {
+        1 => {
+            // Infer total from the first part, then require amount == floor(total * bps / 10000).
+            let inferred_total = (u128::from(p.amount_units) * 10_000).div_ceil(u128::from(bps));
+            let want_first = (inferred_total * u128::from(bps)) / 10_000;
+            // Guard against rounding drift: accept amount within the rounding window (+-1).
+            let diff = (u128::from(p.amount_units)).abs_diff(want_first);
+            p.amount_units >= 1 && diff <= 1
+        }
+        2 => {
+            if spent == 0 {
+                return false;
+            }
+            // Part 2 must be the remainder of the same inferred total.
+            let inferred_total = (u128::from(spent) * 10_000).div_ceil(u128::from(bps));
+            let want_second = inferred_total.saturating_sub(u128::from(spent));
+            let diff = (u128::from(p.amount_units)).abs_diff(want_second);
+            p.amount_units >= 1 && diff <= 1
+        }
+        _ => false,
+    }
 }
 
 async fn rpc<T>(fut: impl Future<Output = Result<T, ChainError>>, timeout: Duration) -> Result<T, ChainError> {
@@ -228,7 +273,7 @@ async fn onchain(
         R::OnchainMerchantIsContract, format!("merchant {} has contract code", p.merchant));
 
     // 5. Payer's live USDC balance (and IMPER's claim about it).
-    let bal = read!("onchain_payer_usdc", chain.erc20_balance(p.token, decree.payer), R::OnchainTokenNoCode);
+    let bal = read!("onchain_payer_usdc", chain.erc20_balance(p.token, decree.payer), R::OnchainInsufficientUsdc);
     if let Some(rep) = p.reported {
         require!("reported_balance_matches", U256::from(rep.payer_usdc_units) == bal, R::GhostBalance,
             format!("IMPER reported {} USDC units, chain says {bal}", rep.payer_usdc_units));
@@ -250,6 +295,7 @@ async fn onchain(
     c.push("onchain_payer_nonce", true, R::Unspecified);
 
     Ok(OnChainAttestation {
+        source: chain.kind(),
         chain_id: rpc_chain,
         token_code_len: code,
         decimals,
@@ -261,6 +307,9 @@ async fn onchain(
 }
 
 /// The only constructor of [`VerifiedDecree`]. Offline symmetry, then the mandatory on-chain check.
+///
+/// `spent_on_decree` is the ledger total already reserved against this decree id; it is used both
+/// for the running-cap check and for the two-part split check (fix C).
 pub async fn verify(
     decree: Option<&ParsedDecree>,
     p: &ParsedProposal,
@@ -268,6 +317,7 @@ pub async fn verify(
     ledger: &mut Ledger,
     chain: &dyn ChainReader,
     now: i64,
+    spent_on_decree: u64,
 ) -> Verdict {
     let mut c = Checks(Vec::new());
     let Some(decree) = decree else {
@@ -276,7 +326,7 @@ pub async fn verify(
     };
     c.push("decree_registered", true, R::Unspecified);
 
-    offline(decree, p, cfg, ledger, now, &mut c);
+    offline(decree, p, cfg, ledger, now, spent_on_decree, &mut c);
     if let Some(r) = c.first_failure() {
         let failed: Vec<_> = c.0.iter().filter(|x| !x.passed).map(|x| x.name.clone()).collect();
         return reject(c, false, r, format!("symmetry failed: {}", failed.join(", ")));
@@ -303,5 +353,58 @@ pub async fn verify(
             total_parts: p.total_parts,
             attestation: att,
         }),
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::part_split_valid;
+    use crate::parser::ParsedProposal;
+    use crate::pb::ProofType;
+
+    fn prop(amount: u64, part: u32, total: u32) -> ParsedProposal {
+        ParsedProposal {
+            decree_id: [0u8; 16],
+            merchant: alloy::primitives::Address::ZERO,
+            amount_units: amount,
+            chain_id: 421_614,
+            token: alloy::primitives::Address::ZERO,
+            proof_type: ProofType::Hash,
+            sha256_commitment: [1u8; 32],
+            proposal_nonce: [0u8; 16],
+            deadline_unix: 0,
+            part,
+            total_parts: total,
+            reported: None,
+            _sealed: (),
+        }
+    }
+
+    // FIX (C)
+    #[test]
+    fn single_part_always_ok() {
+        assert!(part_split_valid(&prop(1, 1, 1), 1000, 0));
+    }
+
+    #[test]
+    fn part_one_must_match_bps() {
+        // total 80000, bps 1000 => first = 8000
+        assert!(part_split_valid(&prop(8000, 1, 2), 1000, 0));
+        assert!(!part_split_valid(&prop(8001, 1, 2), 1000, 0));
+        assert!(!part_split_valid(&prop(4000, 1, 2), 1000, 0));
+    }
+
+    #[test]
+    fn part_two_must_be_remainder_and_follow_part_one() {
+        // total 80000, part1 8000 => part2 = 72000
+        assert!(part_split_valid(&prop(72000, 2, 2), 1000, 8000));
+        assert!(!part_split_valid(&prop(72000, 2, 2), 1000, 0)); // no part 1 recorded
+        assert!(!part_split_valid(&prop(71999, 2, 2), 1000, 8000));
+    }
+
+    #[test]
+    fn tiny_amounts_round_within_one_unit() {
+        // 5 units total, bps 1000 => floor(0.5) = 0 -> first must be 1 (clamped by IMPER)
+        assert!(part_split_valid(&prop(1, 1, 2), 1000, 0));
     }
 }

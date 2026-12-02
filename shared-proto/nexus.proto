@@ -136,6 +136,7 @@ enum RejectionReason {
   PART_INVALID = 36;
   PROOF_INVALID = 37;
   PAYER_INVALID = 38;
+  PART_SPLIT_INVALID = 39;              // part 1 not the configured bps, or part 2 without a part 1
   // Independent on-chain check (JANUS's own RPC; fail closed)
   ONCHAIN_RPC_UNAVAILABLE = 50;
   ONCHAIN_CHAIN_ID_MISMATCH = 51;
@@ -147,6 +148,8 @@ enum RejectionReason {
   GHOST_BALANCE = 57;                   // IMPER-reported USDC balance != on-chain balance
   REPORTED_CHAIN_MISMATCH = 58;         // IMPER-reported chain id != on-chain chain id
   REPORTED_NONCE_MISMATCH = 59;         // IMPER-reported payer nonce != on-chain nonce
+  // Settlement-time re-check (state drifted between verify and sign)
+  SETTLEMENT_STATE_CHANGED = 60;
 }
 
 enum SettlementStatus {
@@ -155,6 +158,7 @@ enum SettlementStatus {
   SETTLEMENT_STATUS_SUBMITTED = 2;  // tx hash exists, not yet confirmed
   SETTLEMENT_STATUS_CONFIRMED = 3;  // tx hash confirmed on chain (receipt status = success)
   SETTLEMENT_STATUS_REJECTED = 4;   // refused by JANUS; nothing sent
+  SETTLEMENT_STATUS_PARTIAL = 5;    // some parts confirmed on chain, others not sent (tx hash on the payment)
 }
 
 message SymmetryCheck {

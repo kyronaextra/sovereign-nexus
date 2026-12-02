@@ -4,8 +4,9 @@ use prost::Message;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use janus_vault::chain::{ChainReader, MockChain};
+use janus_vault::chain::{ChainError, ChainKind, ChainReader, MockChain};
 use janus_vault::config::JanusConfig;
+use janus_vault::ledger::Ledger;
 use janus_vault::pb::{ProofRequirement, ReportedChainState, SettlementProposal, W4RomanDecree};
 use janus_vault::settlement::{SettleOutcome, Settler};
 use janus_vault::symmetry::VerifiedDecree;
@@ -77,6 +78,20 @@ pub fn honest_chain() -> MockChain {
     m
 }
 
+/// Wraps a `MockChain` and reports `ChainKind::Real` so the real-chain guard can be exercised.
+pub struct RealKindChain(pub MockChain);
+#[tonic::async_trait]
+impl ChainReader for RealKindChain {
+    async fn chain_id(&self) -> Result<u64, ChainError> { self.0.chain_id().await }
+    async fn code_len(&self, a: Address) -> Result<usize, ChainError> { self.0.code_len(a).await }
+    async fn erc20_decimals(&self, t: Address) -> Result<u8, ChainError> { self.0.erc20_decimals(t).await }
+    async fn erc20_balance(&self, t: Address, o: Address) -> Result<U256, ChainError> { self.0.erc20_balance(t, o).await }
+    async fn eth_balance(&self, a: Address) -> Result<U256, ChainError> { self.0.eth_balance(a).await }
+    async fn nonce(&self, a: Address) -> Result<u64, ChainError> { self.0.nonce(a).await }
+    fn describe(&self) -> String { "real-kind mock".into() }
+    fn kind(&self) -> ChainKind { ChainKind::Real }
+}
+
 pub struct MockSettler {
     pub calls: AtomicUsize,
     pub outcome: SettleOutcome,
@@ -102,5 +117,5 @@ pub fn confirmed() -> SettleOutcome {
 }
 
 pub fn vault_with(chain: Arc<dyn ChainReader>, s: Arc<MockSettler>, c: JanusConfig) -> Vault {
-    Vault::new(c, chain, s, Arc::new(|| NOW))
+    Vault::new(c, chain, s, Arc::new(|| NOW), Ledger::open_memory().unwrap())
 }

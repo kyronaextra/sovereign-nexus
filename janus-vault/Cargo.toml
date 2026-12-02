@@ -1,6 +1,6 @@
 [package]
 name = "janus-vault"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 description = "JANUS (The Law): Sovereign Nexus vault. Strict W4Roman parser, Symmetry Verification with a mandatory independent on-chain check, USDC settlement on Arbitrum via alloy"
@@ -28,3 +28,5 @@ thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Durable ledger. `bundled` compiles SQLite in-tree so no system libsqlite is needed.
+rusqlite = { version = "0.32", features = ["bundled"] }

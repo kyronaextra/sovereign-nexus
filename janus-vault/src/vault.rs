@@ -32,8 +32,8 @@ pub struct Vault {
 }
 
 impl Vault {
-    pub fn new(cfg: JanusConfig, chain: Arc<dyn ChainReader>, settler: Arc<dyn Settler>, clock: Clock) -> Self {
-        Self { cfg, state: Mutex::new(State { decrees: HashMap::new(), ledger: Ledger::new() }), chain, settler, clock }
+    pub fn new(cfg: JanusConfig, chain: Arc<dyn ChainReader>, settler: Arc<dyn Settler>, clock: Clock, ledger: Ledger) -> Self {
+        Self { cfg, state: Mutex::new(State { decrees: HashMap::new(), ledger }), chain, settler, clock }
     }
 
     pub fn config(&self) -> &JanusConfig {
@@ -99,7 +99,8 @@ impl Vault {
             let mut guard = self.state.lock().await;
             let st = &mut *guard;
             let decree = st.decrees.get(&p.decree_id).cloned();
-            let v = symmetry::verify(decree.as_ref(), &p, &self.cfg, &mut st.ledger, self.chain.as_ref(), now).await;
+            let spent = st.ledger.spent_on_intent(&hex16(&p.decree_id));
+            let v = symmetry::verify(decree.as_ref(), &p, &self.cfg, &mut st.ledger, self.chain.as_ref(), now, spent).await;
             st.ledger.burn_nonce(&hex16(&p.proposal_nonce)); // always, even on rejection
             if v.outcome.is_ok() {
                 st.ledger.reserve(&hex16(&p.decree_id), p.amount_units, now);
@@ -115,8 +116,11 @@ impl Vault {
         let (id, amount, part) = (hex16(&verified.decree_id()), verified.amount_units(), verified.part());
         let outcome = self.settler.settle(verified).await;
         let (status, hash, msg) = match outcome {
-            SettleOutcome::NotSent { reason } => {
+            SettleOutcome::NotSent { reason, code } => {
                 self.state.lock().await.ledger.release(&id, amount, now);
+                if let Some(c) = code {
+                    base.reason = c as i32;
+                }
                 (SettlementStatus::NotSent, String::new(), format!("verified; not_sent: {reason}"))
             }
             SettleOutcome::Reverted { tx_hash } => {

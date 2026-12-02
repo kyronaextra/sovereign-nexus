@@ -53,7 +53,10 @@ async fn honest_proposal_passes_offline_and_onchain_then_reaches_settler_once() 
 #[tokio::test]
 async fn disabled_settler_means_not_sent_with_no_hash() {
     let chain: Arc<dyn ChainReader> = Arc::new(honest_chain());
-    let v = janus_vault::vault::Vault::new(cfg(), chain, Arc::new(DisabledSettler { reason: "off".into() }), Arc::new(|| NOW));
+    let v = janus_vault::vault::Vault::new(
+        cfg(), chain, Arc::new(DisabledSettler { reason: "off".into() }), Arc::new(|| NOW),
+        janus_vault::ledger::Ledger::open_memory().unwrap(),
+    );
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
     let r = v.verify_and_settle_bytes(&enc(&proposal(80_000, 1))).await;
     assert_eq!(r.status, S::NotSent as i32);
@@ -134,7 +137,7 @@ async fn unregistered_decree_rejected() {
 #[tokio::test]
 async fn replayed_nonce_rejected() {
     let chain = Arc::new(honest_chain());
-    let s = settler(SettleOutcome::NotSent { reason: "x".into() });
+    let s = settler(SettleOutcome::not_sent("x"));
     let v = vault_with(chain, s.clone(), cfg());
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
     let _ = v.verify_and_settle_bytes(&enc(&proposal(10_000, 9))).await;
@@ -164,6 +167,36 @@ async fn deny_list_deadline_parts_commitment_limits() {
     let c = janus_vault::config::JanusConfig::from_toml_str("max_per_tx_units = 40000\nmax_daily_units = 300000").unwrap();
     let (r, s, _) = run_with(honest_chain(), proposal(50_000, 1), c).await;
     assert_rejected(&r, &s, R::PerTxLimit);
+}
+
+// ---------------- two-part split (fix C) ----------------
+
+#[tokio::test]
+async fn part_one_must_be_the_configured_bps() {
+    let chain = Arc::new(honest_chain());
+    let s = settler(confirmed());
+    let v = vault_with(chain, s.clone(), cfg()); // first_part_bps = 1000
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    // total 80000, first part must be 8000; 4000 is wrong.
+    let mut p = proposal(4000, 1);
+    p.part = 1;
+    p.total_parts = 2;
+    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
+}
+
+#[tokio::test]
+async fn part_two_requires_a_recorded_part_one() {
+    let chain = Arc::new(honest_chain());
+    let s = settler(confirmed());
+    let v = vault_with(chain, s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    // part 2 with no prior part 1 in the ledger.
+    let mut p = proposal(72000, 2);
+    p.part = 2;
+    p.total_parts = 2;
+    let r = v.verify_and_settle_bytes(&enc(&p)).await;
+    assert_rejected(&r, &s, R::PartSplitInvalid);
 }
 
 // ---------------- Mandatory independent on-chain check ----------------
@@ -299,10 +332,12 @@ fn safe_defaults() {
     assert!(!d.settlement_enabled);
     assert!(!d.allow_mainnet);
     assert_eq!(d.allowed_chain_ids, vec![421_614]);
+    assert_eq!(d.first_part_bps, 1000);
     use janus_vault::config::JanusConfig as C;
     assert!(C::from_toml_str("allowed_chain_ids = [42161]").is_err());
     assert!(C::from_toml_str("allowed_chain_ids = [1]").is_err());
     assert!(C::from_toml_str("usdc_allowlist = [\"0x00\"]").is_err(), "USDC is not configurable");
+    assert!(C::from_toml_str("first_part_bps = 10000").is_err());
     let b = C::from_toml_str(include_str!("../config/janus.toml")).unwrap();
     assert!(!b.settlement_enabled && !b.allow_mainnet);
 }
@@ -310,17 +345,18 @@ fn safe_defaults() {
 #[test]
 fn signer_errors_and_debug_never_contain_key() {
     use janus_vault::settlement::AlloySettler;
+    let chain: Arc<dyn ChainReader> = Arc::new(honest_chain());
     let secret = "not-a-key-SECRET-VALUE-123";
     unsafe {
         std::env::set_var("TEST_RPC_URL_X", "http://127.0.0.1:1");
         std::env::set_var("TEST_SIGNER_KEY_X", secret);
     }
-    let e = AlloySettler::from_env("TEST_RPC_URL_X", "TEST_SIGNER_KEY_X", Duration::from_secs(1)).unwrap_err();
+    let e = AlloySettler::from_env("TEST_RPC_URL_X", "TEST_SIGNER_KEY_X", Duration::from_secs(1), Duration::from_secs(1), chain.clone()).unwrap_err();
     assert!(!e.contains(secret));
     // Ephemeral key generated at test time (no key literal anywhere in the repo); discarded after the test.
     let k = format!("0x{}", alloy::hex::encode(alloy::primitives::keccak256(format!("{:?}{}", std::time::SystemTime::now(), std::process::id()))));
     unsafe { std::env::set_var("TEST_SIGNER_KEY_Y", &k) };
-    let s = AlloySettler::from_env("TEST_RPC_URL_X", "TEST_SIGNER_KEY_Y", Duration::from_secs(1)).unwrap();
+    let s = AlloySettler::from_env("TEST_RPC_URL_X", "TEST_SIGNER_KEY_Y", Duration::from_secs(1), Duration::from_secs(1), chain).unwrap();
     let dbg = format!("{s:?}");
     assert!(!dbg.contains(&k[2..]) && dbg.contains("redacted"));
 }

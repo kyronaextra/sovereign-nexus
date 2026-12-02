@@ -21,6 +21,15 @@ sol! {
     }
 }
 
+/// What kind of reader answered. Baked into the attestation so settlement can refuse a mock
+/// regardless of who called `verify`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainKind {
+    Real,
+    Mock,
+    Unavailable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChainError {
     /// Could not reach / talk to the node. Always fails closed as ONCHAIN_RPC_UNAVAILABLE.
@@ -42,9 +51,13 @@ pub trait ChainReader: Send + Sync {
     /// Pending transaction count of `a`.
     async fn nonce(&self, a: Address) -> Result<u64, ChainError>;
     fn describe(&self) -> String;
-    /// True only for a real RPC. Settlement refuses to run on anything else.
+    /// What kind of reader this is. Default `Mock` (safe: only `AlloyChainReader` says `Real`).
+    fn kind(&self) -> ChainKind {
+        ChainKind::Mock
+    }
+    /// True only for a real RPC. Kept for call sites that predate `kind`.
     fn is_real(&self) -> bool {
-        false
+        self.kind() == ChainKind::Real
     }
 }
 
@@ -103,8 +116,8 @@ impl ChainReader for AlloyChainReader {
     fn describe(&self) -> String {
         "alloy json-rpc (read-only)".into()
     }
-    fn is_real(&self) -> bool {
-        true
+    fn kind(&self) -> ChainKind {
+        ChainKind::Real
     }
 }
 
@@ -137,11 +150,14 @@ impl ChainReader for UnavailableChain {
     fn describe(&self) -> String {
         format!("unavailable ({})", self.reason)
     }
+    fn kind(&self) -> ChainKind {
+        ChainKind::Unavailable
+    }
 }
 
 // ------------------------------------------------------------------------------------------
 
-/// Deterministic mock chain. TEST ONLY: JANUS refuses to settle when the reader is not real.
+/// Deterministic mock chain. TEST ONLY: JANUS refuses to settle when the attestation source is not Real.
 #[derive(Debug, Default)]
 pub struct MockChain {
     pub chain_id: u64,
