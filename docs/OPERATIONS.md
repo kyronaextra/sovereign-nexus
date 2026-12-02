@@ -67,3 +67,26 @@ docker-compose uses the plaintext opt-ins on its private network (host ports are
 payer USDC balance and pending nonce **for every part** and sends them as `ReportedChainState`.
 JANUS still reads the chain itself and rejects any disagreement. IMPER can only call
 `eth_chainId`, `eth_call` and `eth_getTransactionCount`; the URL is never logged.
+
+## Supervised testnet send: checklist (owner's go required)
+
+Nothing below is run by any script in this repo. Each step is done by the owner, or with her
+explicit go, on Arbitrum Sepolia (421614) only.
+
+1. Wallets. On her own machine, create a fresh throwaway TESTNET key (the payer). Never paste it
+   into chat, code, git or a ticket. Pick a second address she controls as the merchant (a plain
+   EOA, not a contract).
+2. Fund the payer on Arbitrum Sepolia: a little ETH for gas (JANUS requires at least
+   `min_gas_wei` = 0.00001 ETH; two transfers cost far less than 0.001 ETH) and test USDC from
+   Circle's faucet (the demo price is 0.08 USDC = part 1 0.008 + part 2 0.072).
+3. `.env` (never committed): `ARB_SEPOLIA_RPC_URL`, `JANUS_SIGNER_PRIVATE_KEY` (the payer key),
+   `JANA_PAYER_ADDRESS` (its address), `USDC_CONTRACT_ADDRESS` (Circle's Sepolia USDC),
+   `MOCK_SELLER_PAY_TO` (the merchant address). Use a fresh `JANUS_DB_PATH`.
+4. Read-only first: `janus-vault probe` (chain 421614, USDC code present, decimals 6, tip) and the
+   three stress scripts with the RPC set. All must pass.
+5. With her go: start JANUS with `JANUS_SETTLEMENT_ENABLED=true` and NO `JANUS_MOCK_CHAIN`, then
+   the mock seller, IMPER, and one JANA query (e.g. "buy traffic data under 0.10 USDC").
+6. Expect part 1 `submitted` → `confirmed` (3 blocks deep), then part 2, then status `confirmed`
+   with both hashes. Check both on an Arbitrum Sepolia explorer.
+7. Afterwards: stop JANUS, set settlement back to false, and run `janus-vault ledger-report`
+   (expect no `submitted`/`reserved` rows).
