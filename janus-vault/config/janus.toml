@@ -1,5 +1,14 @@
 # JANUS vault configuration (testnet defaults). No secrets in this file.
-listen_addr = "0.0.0.0:50052"
+listen_addr = "127.0.0.1:50052"
+
+# Plaintext gRPC on a NON-loopback address needs this. Loopback (127.0.0.1/::1/localhost) is
+# always allowed. Set TLS paths below to serve mTLS instead.
+allow_insecure_listen = false
+# mTLS (PEM). Set cert+key to enable TLS; also set tls_client_ca_path to REQUIRE a client cert.
+# Paths only +- the files are never committed.
+tls_cert_path = ""
+tls_key_path = ""
+tls_client_ca_path = ""
 
 # Arbitrum Sepolia only. Mainnet (42161) is refused unless allow_mainnet = true.
 allowed_chain_ids = [421614]
@@ -7,6 +16,15 @@ allow_mainnet = false
 
 # The USDC contract is NOT configurable. JANUS pins Circle's Arbitrum Sepolia USDC
 # 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d in src/symmetry.rs and re-checks it on chain.
+
+# RPC: every value must be agreed by `quorum` readers (a STRICT majority of the list length).
+# rpc_url_envs names env vars; the URLs are never logged (query strings are redacted).
+#
+# Mixed mock/real quorum stays FAIL-CLOSED: a QuorumChainReader is "Real" only if EVERY inner
+# reader is real. Put a mock endpoint in a production set and the whole reader downgrades to Mock,
+# so the real-chain guard refuses to settle. Keep mock endpoints out of a set you intend to settle.
+rpc_url_envs = ["ARB_SEPOLIA_RPC_URL"]
+quorum = 1
 
 merchant_deny_list = []
 # Merchants must be plain addresses (EOAs). List contract merchants here only if you trust them.
@@ -16,43 +34,38 @@ merchant_contract_allowlist = []
 max_per_tx_units = 1000000
 max_daily_units  = 5000000
 
-# Payer must hold at least this much ETH (wei) for gas, read on chain. 10^13 wei = 0.00001 ETH.
+# Payer must hold at least this much ETH (wei) for gas, read on chain. 10^1^ wei = 0.00001 ETH.
 min_gas_wei = 10000000000000
 # Per-call RPC timeout for the on-chain check. Timeout or error = reject (fail closed).
 rpc_timeout_ms = 5000
+# Fee/gas caps the settler clamps to (a lying RPC cannot inflate them).
+max_fee_per_gas_wei = 2000000000
+max_gas_limit = 3000000
 
 # Master switch. false = verify only, never broadcast (status stays not_sent).
 settlement_enabled = false
 
 # Names of env vars (the values live in .env / Render settings, never here).
-# rpc_url_envs is a LIST of endpoints; quorum is how many must agree for every read, and must be a
-# strict majority (e.g. 1 of 1, 2 of 3, 3 of 5). Signed txs are broadcast to every endpoint.
-rpc_url_envs    = ["ARB_SEPOLIA_RPC_URL"]
-quorum          = 1
-signer_key_env  = "JANUS_SIGNER_PRIVATE_KEY"
+signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
 
 receipt_timeout_secs = 60
-
-# Gas caps (round 2). The transfer is signed once and broadcast to every rpc_url_envs endpoint;
-# if a node quotes a gas price above max_fee_per_gas_wei, or an estimate above max_gas_limit,
-# nothing is signed. Arbitrum gas limits include the L1 data component, hence the high limit.
-max_fee_per_gas_wei = 2000000000
-max_gas_limit = 3000000
+receipt_poll_ms = 2000
+# Blocks on top of a receipt before a part counts as CONFIRMED (fix 1). Sepolia ~3.
+confirmations = 3
 
 # Two-part Quality Floor, re-checked by JANUS (must match HERMES quality_floor.first_part_bps).
-# Part 1 = max(1, total * first_part_bps / 10000); part 2 = the rest, only after part 1 CONFIRMED.
+# Part 1 = max(1, total * first_part_bps / 10000); part 2 = the rest, only after part 1 CONFIRMED
+# at confirmation depth.
 first_part_bps = 1000
 # HERMES runs mode "two_part", so a splittable payment arriving as one part is refused.
 require_two_part = true
 
-# Durable SQLite ledger (burned nonces with deadlines, decrees, per-decree and daily spend,
-# part records, submitted/reverted reconciliation). Survives restarts.
-# Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
-db_path = "data/janus-ledger.sqlite"
-# How often the reconciler sweeps `submitted` parts (seconds).
+# Reconciler: how often it runs, how long past a deadline a NotFound part may wait, and how often
+# a stuck submitted tx is re-broadcast (same bytes, never re-signed).
 reconcile_interval_secs = 30
-# A `submitted` part whose proposal deadline + this grace window has passed, and whose tx the
-# chain has never seen, is released. Bounded so a vanished tx cannot hold spend forever.
 reconcile_grace_secs = 300
-# `used_nonce` rows past their proposal deadline are pruned on open and at most once per interval.
 prune_interval_secs = 300
+
+# Durable SQLite ledger (burned nonces, per-decree and daily spend, part records, decree registry).
+# Survives restarts. Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
+db_path = "data/janus-ledger.sqlite"

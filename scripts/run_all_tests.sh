@@ -7,6 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="${PYTHON:-python3}"
 fail=0
 step() { echo; echo "######## $1"; }
+step "JANUS (Rust): fmt";                  (cd "$ROOT/janus-vault" && cargo fmt --check) || fail=1
+step "JANUS (Rust): clippy";               (cd "$ROOT/janus-vault" && cargo clippy --all-targets -- -D warnings) || fail=1
 step "JANUS (Rust): cargo test";           (cd "$ROOT/janus-vault" && cargo test 2>&1 | grep -E "test result|Running|Doc-tests|FAILED|panicked") || fail=1
 (cd "$ROOT/janus-vault" && cargo test -q >/dev/null 2>&1) || { echo "cargo test FAILED"; fail=1; }
 step "IMPER/HERMES (Go): go test";         (cd "$ROOT/imper-command" && go vet ./... && go test -count=1 ./...) || fail=1

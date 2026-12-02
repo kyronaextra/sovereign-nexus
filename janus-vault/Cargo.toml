@@ -17,8 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 # alloy is the maintained successor to the deprecated ethers-rs (the brief's "ethers-rs").
-alloy = { version = "1", default-features = false, features = ["std", "providers", "provider-http", "signer-local", "sol-types", "contract", "network", "reqwest-rustls-tls", "rpc-types"] }
-tonic = "0.12"
+alloy = { version = "1", default-features = false, features = ["std", "providers", "provider-http", "signer-local", "sol-types", "contract", "network", "reqwest-rustls-tls", "rpc-types", "consensus"] }
+tonic = { version = "0.12", features = ["tls"] }
 prost = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
@@ -28,7 +28,10 @@ thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
 # Durable ledger. `bundled` compiles SQLite in-tree so no system libsqlite is needed.
 rusqlite = { version = "0.32", features = ["bundled"] }
-# join_all for the multi-RPC quorum reads (already in the tree via alloy).
-futures = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Certificates generated at test time for the mTLS test (fix 8). No PEM files are committed.
+rcgen = "0.13"

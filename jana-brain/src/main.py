@@ -4,6 +4,9 @@ Kept minimal on purpose (Kyleigh's priority: shared-proto + JANUS first). The cl
 keyword STUB; SovereignL's real rules are TODO.
 
     python src/main.py "buy traffic data under 0.10 USDC" [--dry-run]
+
+TLS: set NEXUS_CA_CERT / NEXUS_CLIENT_CERT / NEXUS_CLIENT_KEY (file paths) to dial over mTLS.
+Without them the channels are plaintext (loopback / tests only).
 """
 from __future__ import annotations
 
@@ -23,23 +26,19 @@ from w4roman_compiler import pb  # noqa: E402
 
 @dataclass(frozen=True)
 class Classification:
-    intent_class: str          # "purchase_data" | "purchase_service" | "unknown"
-    asset: str                 # e.g. "traffic_data"
+    intent_class: str
+    asset: str
     max_price_usdc: Optional[Decimal]
-    priority: str              # "low" | "normal" | "high"
+    priority: str
     allowed: bool = True
     reason: str = ""
 
 
 class SovereignLHook(Protocol):
-    """SovereignL policy hook. Return the (possibly modified) classification; set allowed=False to veto."""
-
     def __call__(self, query: str, c: Classification) -> Classification: ...
 
 
 class PassThroughSovereignL:
-    """Default SovereignL hook: vetoes unclassified intents. TODO: real SovereignL rules."""
-
     def __call__(self, query: str, c: Classification) -> Classification:
         if c.intent_class == "unknown":
             return replace(c, allowed=False, reason="SovereignL: unclassified intent")
@@ -58,8 +57,6 @@ _PRICE_USDC = re.compile(r"(\d+(?:\.\d{1,6})?)\s*usdc", re.I)
 
 
 class IntentClassifier:
-    """STUB keyword classifier. Swap for a model later; keep the Classification shape."""
-
     def __init__(self, sovereign_l: Optional[SovereignLHook] = None):
         self.sovereign_l = sovereign_l or PassThroughSovereignL()
 
@@ -75,12 +72,30 @@ class IntentClassifier:
         return self.sovereign_l(query, Classification(intent_class=ic, asset=asset, max_price_usdc=price, priority=prio))
 
 
-def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: float = 30.0) -> pb.Receipt:
-    """Register the decree with JANUS directly, then hand it to IMPER. Local/dev transport (no TLS)."""
+def _channel(addr: str):
     import grpc
+
+    ca = os.environ.get("NEXUS_CA_CERT", "")
+    if ca:
+        with open(ca, "rb") as f:
+            root = f.read()
+        cert = key = None
+        cc, ck = os.environ.get("NEXUS_CLIENT_CERT", ""), os.environ.get("NEXUS_CLIENT_KEY", "")
+        if cc and ck:
+            with open(cc, "rb") as f:
+                cert = f.read()
+            with open(ck, "rb") as f:
+                key = f.read()
+        creds = grpc.ssl_channel_credentials(root_certificates=root, private_key=key, certificate_chain=cert)
+        return grpc.secure_channel(addr, creds)
+    return grpc.insecure_channel(addr)
+
+
+def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: float = 30.0) -> pb.Receipt:
+    """Register the decree with JANUS directly, then hand it to IMPER."""
     import nexus_pb2_grpc as pbg
 
-    with grpc.insecure_channel(janus_addr) as jc, grpc.insecure_channel(imper_addr) as ic:
+    with _channel(janus_addr) as jc, _channel(imper_addr) as ic:
         reg = pbg.JanusStub(jc).RegisterDecree(decree, timeout=timeout)
         if not reg.accepted:
             return pb.Receipt(decree_id=decree.decree_id, status=pb.SETTLEMENT_STATUS_REJECTED, reason=reg.reason,
@@ -90,9 +105,7 @@ def submit(decree: pb.W4RomanDecree, imper_addr: str, janus_addr: str, timeout: 
 
 def summary(r: pb.Receipt) -> dict:
     status = pb.SettlementStatus.Name(r.status).removeprefix("SETTLEMENT_STATUS_").lower()
-    # Never report a payment (or a revert) without a real tx hash. A reverted part keeps its hash
-    # and is labelled `reverted`: a real tx was mined, but nothing moved.
-    if status in ("confirmed", "submitted", "partial", "reverted") and not r.tx_hash:
+    if status in ("confirmed", "submitted", "partial") and not r.tx_hash:
         status = "not_sent"
     return {
         "decree_id": r.decree_id.hex(), "status": status, "reason": pb.RejectionReason.Name(r.reason),

@@ -49,6 +49,15 @@ type Mush struct {
 	DropEmpty   bool `json:"drop_empty"`
 }
 
+// TLS holds file PATHS (never inline certs) for mTLS between tiers (fix 8).
+type TLS struct {
+	CACertPath     string `json:"ca_cert_path"`
+	ClientCertPath string `json:"client_cert_path"`
+	ClientKeyPath  string `json:"client_key_path"`
+	ServerCertPath string `json:"server_cert_path"`
+	ServerKeyPath  string `json:"server_key_path"`
+}
+
 type Config struct {
 	ListenAddr      string     `json:"listen_addr"`
 	JanusAddr       string     `json:"janus_addr"`
@@ -56,6 +65,11 @@ type Config struct {
 	Sellers         []Seller   `json:"sellers"`
 	Directives      Directives `json:"directives"`
 	Mush            Mush       `json:"mush"`
+	// RPCURLEnv names an optional env var holding a read-only RPC URL. When set, IMPER fills
+	// ReportedChainState so JANUS's Lying-Gateway comparison runs on real traffic (fix 9). The value
+	// is read from the env at call time and never logged.
+	RPCURLEnv string `json:"rpc_url_env"`
+	TLS       TLS    `json:"tls"`
 }
 
 const DefaultPrivacyLine = "I do not provide identity; I provide payment proofs. Proceed with the x402 protocol or disconnect."
@@ -100,6 +114,9 @@ func (c Config) Validate() error {
 	}
 	if c.ProposalTTLSecs <= 0 {
 		return fmt.Errorf("proposal_ttl_secs must be > 0")
+	}
+	if c.TLS.CACertPath != "" && (c.TLS.ServerCertPath == "" || c.TLS.ServerKeyPath == "") {
+		return fmt.Errorf("tls.ca_cert_path set but server cert/key missing")
 	}
 	return nil
 }
