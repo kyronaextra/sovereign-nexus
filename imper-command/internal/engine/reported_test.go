@@ -61,7 +61,7 @@ func reporterFor(t *testing.T, f *fakeRPC) *RPCReporter {
 var tokenAddr, payerAddr = make([]byte, 20), make([]byte, 20)
 
 func TestReporterReadsChainState(t *testing.T) {
-	f := &fakeRPC{nonce: 7, balance: "0x00000000000000000000000000000000000000000000000000000000004c4b40"}
+	f := &fakeRPC{nonce: 7, balance: fmt.Sprintf("0x%064x", 5_000_000)} // 32-byte ABI word, built at run time
 	r := reporterFor(t, f)
 	got := r.Report(context.Background(), tokenAddr, payerAddr)
 	if got == nil || got.ChainId != 421614 || got.PayerUsdcUnits != 5_000_000 || got.PayerNonce != 7 {
