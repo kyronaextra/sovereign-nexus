@@ -1064,3 +1064,11 @@ def test_checksum_eip55_example():
             raise AssertionError("wrong mixed-case checksum must be refused")
     except ChecksumError:
         pass
+
+
+def test_env_file_tolerates_windows_bom_and_crlf(tmp_path):
+    """Windows Notepad saves UTF-8 with a BOM and CRLF; the allowlisted keys must still parse."""
+    p = tmp_path / ".env"
+    p.write_bytes(b"\xef\xbb\xbfJANA_OWNER_TELEGRAM_ID=5592209382\r\nVENICE_API_KEY=abcdefghijk\r\nJANUS_SIGNER_PRIVATE_KEY=ignored\r\n")
+    got = parse_env_file(p)
+    assert got == {"JANA_OWNER_TELEGRAM_ID": "5592209382", "VENICE_API_KEY": "abcdefghijk"}

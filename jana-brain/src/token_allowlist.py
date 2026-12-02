@@ -114,7 +114,7 @@ def load(path: str | os.PathLike | None = None) -> list[Token]:
     if not path:
         return default_tokens()
     try:
-        raw = json.loads(Path(path).read_text())
+        raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as e:
         raise AllowlistConfigError(f"cannot read token allowlist: {e.__class__.__name__}") from e
     if not isinstance(raw, list):

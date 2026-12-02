@@ -45,7 +45,7 @@ def parse_env_file(path: str | os.PathLike) -> dict[str, str]:
     """Allowlisted KEY=VALUE pairs from `path`. Missing file -> {}. Never raises on content, never logs it."""
     out: dict[str, str] = {}
     try:
-        text = Path(path).read_text()
+        text = Path(path).read_text(encoding="utf-8-sig")  # utf-8-sig: tolerate the BOM Windows Notepad adds
     except OSError:
         return out
     for line in text.splitlines():
@@ -153,7 +153,7 @@ def _app_url(merged: Mapping[str, str], state_dir: str) -> str:
     url = merged.get("JANA_BOT_APP_URL", "").strip()
     if not url:
         try:
-            url = (Path(state_dir) / "app_url.txt").read_text().strip().splitlines()[0].strip()
+            url = (Path(state_dir) / "app_url.txt").read_text(encoding="utf-8-sig").strip().splitlines()[0].strip()
         except (OSError, IndexError):
             url = ""
     return url if url.startswith("https://") else ""

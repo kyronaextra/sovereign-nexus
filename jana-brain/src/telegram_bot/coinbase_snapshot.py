@@ -172,7 +172,7 @@ def write_snapshot(path: Path, snapshot: dict, *, mode: int = 0o600) -> Path:
     if UUID_RE.search(body):
         raise ValueError("refusing to write a snapshot that still contains a UUID")
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(body)
+    tmp.write_text(body, encoding="utf-8")
     os.chmod(tmp, mode)
     tmp.replace(path)
     os.chmod(path, mode)
@@ -185,7 +185,7 @@ def load_snapshot(path: Path | str | None) -> dict | None:
         return None
     p = Path(path)
     try:
-        raw = p.read_text()
+        raw = p.read_text(encoding="utf-8-sig")
     except OSError:
         return None
     try:
