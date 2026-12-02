@@ -21,9 +21,11 @@ pub const DENIED: Address = address!("2222222222222222222222222222222222222222")
 pub const NOW: i64 = 1_800_000_000;
 pub const ID: [u8; 16] = [7u8; 16];
 
+/// Test config. `require_two_part` defaults to TRUE in production; most vault tests drive single
+/// parts, so it is switched off here and switched back on by the tests that exercise it.
 pub fn cfg() -> JanusConfig {
     JanusConfig::from_toml_str(&format!(
-        "merchant_deny_list = [\"{DENIED}\"]\nmax_per_tx_units = 200000\nmax_daily_units = 300000\n"
+        "merchant_deny_list = [\"{DENIED}\"]\nmax_per_tx_units = 200000\nmax_daily_units = 300000\nrequire_two_part = false\n"
     ))
     .unwrap()
 }
@@ -118,7 +120,7 @@ impl ChainReader for RealKindChain {
     async fn eth_balance(&self, a: Address) -> Result<U256, ChainError> { self.0.eth_balance(a).await }
     async fn nonce(&self, a: Address) -> Result<u64, ChainError> { self.0.nonce(a).await }
     async fn receipt(&self, h: &str) -> Result<TxReceipt, ChainError> { self.0.receipt(h).await }
-    fn send_provider(&self) -> Option<alloy::providers::DynProvider> { None }
+    async fn mined_nonce(&self, a: Address) -> Result<u64, ChainError> { self.0.mined_nonce(a).await }
     fn describe(&self) -> String { "real-kind mock".into() }
     fn kind(&self) -> ChainKind { ChainKind::Real }
 }
@@ -155,7 +157,7 @@ pub struct SlowSettler {
 
 #[tonic::async_trait]
 impl Settler for SlowSettler {
-    async fn settle(&self, v: VerifiedDecree) -> SettleOutcome {
+    async fn settle(&self, _v: VerifiedDecree) -> SettleOutcome {
         let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         tokio::time::sleep(self.delay).await;
         SettleOutcome::Confirmed { tx_hash: format!("0xslow{n:02}") }
@@ -166,7 +168,7 @@ impl Settler for SlowSettler {
 }
 
 pub fn vault_with(chain: Arc<dyn ChainReader>, s: Arc<MockSettler>, c: JanusConfig) -> Vault {
-    Vault::new(c, chain, s, Arc::new(|| NOW), Ledger::open_memory().blocking_lock())
+    Vault::new(c, chain, s, Arc::new(|| NOW), Ledger::open_memory_blocking().unwrap())
 }
 
 pub fn vault_with_ledger(chain: Arc<dyn ChainReader>, s: Arc<MockSettler>, c: JanusConfig, ledger: Ledger) -> Vault {

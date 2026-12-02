@@ -277,7 +277,7 @@ const (
 	RejectionReason_PART_INVALID              RejectionReason = 36
 	RejectionReason_PROOF_INVALID             RejectionReason = 37
 	RejectionReason_PAYER_INVALID             RejectionReason = 38
-	RejectionReason_PART_SPLIT_INVALID        RejectionReason = 39 // part 1 not the configured bps, or part 2 without a part 1
+	RejectionReason_PART_SPLIT_INVALID        RejectionReason = 39 // part 1 not the configured bps, or part 2 without a confirmed part 1
 	// Independent on-chain check (JANUS's own RPC; fail closed)
 	RejectionReason_ONCHAIN_RPC_UNAVAILABLE      RejectionReason = 50
 	RejectionReason_ONCHAIN_CHAIN_ID_MISMATCH    RejectionReason = 51
@@ -293,6 +293,8 @@ const (
 	RejectionReason_SETTLEMENT_STATE_CHANGED RejectionReason = 60
 	// JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
 	RejectionReason_LEDGER_UNAVAILABLE RejectionReason = 61
+	// The token answered but the balanceOf call failed (reverted / no data). Fail closed.
+	RejectionReason_ONCHAIN_BALANCE_READ_FAILED RejectionReason = 62
 )
 
 // Enum value maps for RejectionReason.
@@ -339,6 +341,7 @@ var (
 		59: "REPORTED_NONCE_MISMATCH",
 		60: "SETTLEMENT_STATE_CHANGED",
 		61: "LEDGER_UNAVAILABLE",
+		62: "ONCHAIN_BALANCE_READ_FAILED",
 	}
 	RejectionReason_value = map[string]int32{
 		"REJECTION_REASON_UNSPECIFIED": 0,
@@ -382,6 +385,7 @@ var (
 		"REPORTED_NONCE_MISMATCH":      59,
 		"SETTLEMENT_STATE_CHANGED":     60,
 		"LEDGER_UNAVAILABLE":           61,
+		"ONCHAIN_BALANCE_READ_FAILED":  62,
 	}
 )
 
@@ -421,6 +425,7 @@ const (
 	SettlementStatus_SETTLEMENT_STATUS_CONFIRMED   SettlementStatus = 3 // tx hash confirmed on chain (receipt status = success)
 	SettlementStatus_SETTLEMENT_STATUS_REJECTED    SettlementStatus = 4 // refused by JANUS; nothing sent
 	SettlementStatus_SETTLEMENT_STATUS_PARTIAL     SettlementStatus = 5 // some parts confirmed on chain, others not sent (tx hash on the payment)
+	SettlementStatus_SETTLEMENT_STATUS_REVERTED    SettlementStatus = 6 // tx mined, receipt status = failure; hash kept, nothing moved
 )
 
 // Enum value maps for SettlementStatus.
@@ -432,6 +437,7 @@ var (
 		3: "SETTLEMENT_STATUS_CONFIRMED",
 		4: "SETTLEMENT_STATUS_REJECTED",
 		5: "SETTLEMENT_STATUS_PARTIAL",
+		6: "SETTLEMENT_STATUS_REVERTED",
 	}
 	SettlementStatus_value = map[string]int32{
 		"SETTLEMENT_STATUS_UNSPECIFIED": 0,
@@ -440,6 +446,7 @@ var (
 		"SETTLEMENT_STATUS_CONFIRMED":   3,
 		"SETTLEMENT_STATUS_REJECTED":    4,
 		"SETTLEMENT_STATUS_PARTIAL":     5,
+		"SETTLEMENT_STATUS_REVERTED":    6,
 	}
 )
 
@@ -1315,7 +1322,7 @@ const file_nexus_proto_rawDesc = "" +
 	"\tProofType\x12\x1a\n" +
 	"\x16PROOF_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROOF_TYPE_HASH\x10\x01\x12\x17\n" +
-	"\x13PROOF_TYPE_TWO_PART\x10\x02*\xfd\a\n" +
+	"\x13PROOF_TYPE_TWO_PART\x10\x02*\x9e\b\n" +
 	"\x0fRejectionReason\x12 \n" +
 	"\x1cREJECTION_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPARSE_MALFORMED\x10\x01\x12\x17\n" +
@@ -1357,14 +1364,16 @@ const file_nexus_proto_rawDesc = "" +
 	"\x17REPORTED_CHAIN_MISMATCH\x10:\x12\x1b\n" +
 	"\x17REPORTED_NONCE_MISMATCH\x10;\x12\x1c\n" +
 	"\x18SETTLEMENT_STATE_CHANGED\x10<\x12\x16\n" +
-	"\x12LEDGER_UNAVAILABLE\x10=*\xd6\x01\n" +
+	"\x12LEDGER_UNAVAILABLE\x10=\x12\x1f\n" +
+	"\x1bONCHAIN_BALANCE_READ_FAILED\x10>*\xf6\x01\n" +
 	"\x10SettlementStatus\x12!\n" +
 	"\x1dSETTLEMENT_STATUS_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSETTLEMENT_STATUS_NOT_SENT\x10\x01\x12\x1f\n" +
 	"\x1bSETTLEMENT_STATUS_SUBMITTED\x10\x02\x12\x1f\n" +
 	"\x1bSETTLEMENT_STATUS_CONFIRMED\x10\x03\x12\x1e\n" +
 	"\x1aSETTLEMENT_STATUS_REJECTED\x10\x04\x12\x1d\n" +
-	"\x19SETTLEMENT_STATUS_PARTIAL\x10\x052C\n" +
+	"\x19SETTLEMENT_STATUS_PARTIAL\x10\x05\x12\x1e\n" +
+	"\x1aSETTLEMENT_STATUS_REVERTED\x10\x062C\n" +
 	"\x05Imper\x12:\n" +
 	"\fSubmitDecree\x12\x17.nexus.v1.W4RomanDecree\x1a\x11.nexus.v1.Receipt2\x98\x01\n" +
 	"\x05Janus\x12K\n" +

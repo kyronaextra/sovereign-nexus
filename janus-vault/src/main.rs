@@ -5,10 +5,11 @@
 //!                                           offline harness used by test-suite/: register one decree,
 //!                                           verify proposals, print JSON. ALWAYS verify-only: it can
 //!                                           never sign or send (DisabledSettler is hard-wired).
-//!                                           `--assume-part1-confirmed` marks a confirmed part 1 as
-//!                                           CONFIRMED after the receipt, so a follow-up part 2 can
-//!                                           be exercised without a real settler (harness only).
-//!   janus-vault probe [--rpc-env NAME]      read-only: chain id, USDC code size, decimals()
+//!   janus-vault probe [--rpc-env NAME] [--config F]
+//!                                           read-only, per endpoint (every `rpc_url_envs` entry, or
+//!                                           just NAME): chain id, USDC code size, decimals(), and
+//!                                           whether all endpoints agree. Prints env NAMES only,
+//!                                           never URLs.
 
 use serde_json::json;
 use std::path::PathBuf;
@@ -33,10 +34,6 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 
 fn flags(args: &[String], name: &str) -> Vec<String> {
     args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
-}
-
-fn has(args: &[String], name: &str) -> bool {
-    args.iter().any(|a| a == name)
 }
 
 fn load_cfg(args: &[String]) -> Result<JanusConfig, BoxErr> {
@@ -90,18 +87,15 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
     let chain = chain_from_args(args, &cfg)?;
     // Hard-wired: the check harness can never sign or broadcast.
     let settler: Arc<dyn Settler> = Arc::new(DisabledSettler { reason: "check harness is verify-only".into() });
+    // Hermetic ledger: in-memory, so the verify-only harness never touches the server's DB.
     let ledger = Ledger::open_memory().await?;
     let vault = Vault::new(cfg, chain.clone(), settler, system_clock(), ledger);
     let decree = std::fs::read(flag(args, "--decree").ok_or("--decree required")?)?;
     let reg = vault.register_decree_bytes(&decree).await;
-    let assume = has(args, "--assume-part1-confirmed");
     let mut receipts = vec![];
     for p in flags(args, "--proposal") {
         let raw = std::fs::read(&p)?;
         receipts.push(receipt_json(&vault.verify_and_settle_bytes(&raw).await));
-        if assume {
-            vault.assume_part1_confirmed().await;
-        }
     }
     println!("{}", serde_json::to_string_pretty(&json!({
         "chain": chain.describe(),
@@ -112,15 +106,55 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
 }
 
 async fn probe(args: &[String]) -> Result<(), BoxErr> {
-    let env = flag(args, "--rpc-env").unwrap_or_else(|| "ARB_SEPOLIA_RPC_URL".into());
-    let r = AlloyChainReader::from_env(&env)?;
-    let out = tokio::time::timeout(Duration::from_secs(10), async {
-        let id = r.chain_id().await?;
-        let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
-        let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
-        Ok::<_, janus_vault::chain::ChainError>((id, code, dec))
-    }).await.map_err(|_| "probe timed out")??;
-    println!("{}", json!({"chain_id": out.0, "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"), "usdc_code_bytes": out.1, "usdc_decimals": out.2}));
+    let envs = match flag(args, "--rpc-env") {
+        Some(one) => vec![one],
+        None => match flag(args, "--config") {
+            Some(_) => load_cfg(args)?.rpc_url_envs,
+            None => JanusConfig::default().rpc_url_envs,
+        },
+    };
+    let mut endpoints = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut all_ok = true;
+    for env in &envs {
+        let res = match AlloyChainReader::from_env(env) {
+            Err(e) => Err(e),
+            // Per-endpoint timeout so a hung RPC cannot block the probe forever.
+            Ok(r) => tokio::time::timeout(Duration::from_secs(10), async {
+                let id = r.chain_id().await?;
+                let code = r.code_len(USDC_ARBITRUM_SEPOLIA).await?;
+                let dec = r.erc20_decimals(USDC_ARBITRUM_SEPOLIA).await?;
+                Ok::<_, janus_vault::chain::ChainError>((id, code, dec))
+            })
+            .await
+            .map_err(|_| "probe timed out".to_string())
+            .and_then(|r| r.map_err(|e| e.to_string())),
+        };
+        // Env NAME only; errors are URL-redacted by the chain layer.
+        match res {
+            Ok((id, code, dec)) => {
+                seen.insert((id, code, dec));
+                endpoints.push(json!({"env": env, "ok": true, "chain_id": id, "usdc_code_bytes": code, "usdc_decimals": dec}));
+            }
+            Err(e) => {
+                all_ok = false;
+                endpoints.push(json!({"env": env, "ok": false, "error": janus_vault::chain::redact_urls(&e)}));
+            }
+        }
+    }
+    let agree = all_ok && seen.len() == 1;
+    let first = seen.iter().next().copied();
+    println!("{}", json!({
+        "usdc": format!("{USDC_ARBITRUM_SEPOLIA}"),
+        "chain_id": first.map(|f| f.0),
+        "usdc_code_bytes": first.map(|f| f.1),
+        "usdc_decimals": first.map(|f| f.2),
+        "endpoints": endpoints,
+        "all_agree": agree,
+    }));
+    if !agree {
+        return Err("probe: an endpoint failed or endpoints disagree".into());
+    }
     Ok(())
 }
 
@@ -146,6 +180,9 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     let settler: Arc<dyn Settler> = if !cfg.settlement_enabled {
         Arc::new(DisabledSettler { reason: "settlement_enabled = false".into() })
     } else if !chain.is_real() {
+        // Defense in depth: AlloySettler::settle also refuses any non-Real attestation (fix B),
+        // and a reader that is not ALL-real (quorum mixing mock/unavailable) is not `Real`, so
+        // serve never even builds a signer unless every configured endpoint is a real RPC.
         Arc::new(DisabledSettler { reason: "no real RPC (mock/unavailable chain): settlement refused".into() })
     } else {
         match AlloySettler::from_env(
@@ -155,7 +192,7 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
             cfg.min_gas_wei,
             chain.clone(),
         ) {
-            Ok(s) => Arc::new(s),
+            Ok(s) => Arc::new(s.with_fee_caps(cfg.max_fee_per_gas_wei, cfg.max_gas_limit)),
             Err(e) => {
                 tracing::warn!("settlement_enabled but signer unavailable: {e}; running verify-only");
                 Arc::new(DisabledSettler { reason: e })

@@ -2,9 +2,10 @@
 //!
 //! Concurrency:
 //! * One `state` mutex serializes decree writes.
-//! * One `Mutex<()>` per payer address serializes the whole verify&#8594;settle&#8594;ledger-write span for
+//! * One `Mutex<()>` per payer address serializes the whole verify -> settle -> ledger-write span for
 //!   that payer, so two decrees cannot both verify against the same on-chain nonce and then race
-//!   each other's pinned nonce at broadcast (fix 1).
+//!   each other's pinned nonce at broadcast (fix 1). Idle entries are swept whenever a lock is
+//!   fetched, so the map stays bounded by the number of payers with a request in flight.
 //! * The ledger lives on its own thread; nothing here blocks a tokio worker (fix 8). The
 //!   "snapshot + verify + burn + reserve" span is one `ledger.apply` closure so it stays atomic.
 
@@ -14,7 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::chain::{ChainError, ChainReader, TxReceipt};
 use crate::config::JanusConfig;
-use crate::ledger::{Ledger, PartStatus};
+use crate::ledger::{DecreeRegistration, Ledger, PartStatus};
 use crate::parser::{self, ParsedDecree, Rejection};
 use crate::pb::{Payment, Receipt, RegisterDecreeResponse, RejectionReason as R, SettlementStatus};
 use crate::settlement::{SettleOutcome, Settler};
@@ -58,21 +59,42 @@ impl Vault {
     }
 
     async fn payer_lock(&self, payer: alloy::primitives::Address) -> Arc<Mutex<()>> {
-        self.payer_locks.lock().await.entry(payer).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+        let mut map = self.payer_locks.lock().await;
+        // Sweep: an entry only the map holds (strong_count == 1) has no holder and no waiter. A
+        // waiter always holds a clone, so it can never be swept out from under a queued request.
+        map.retain(|_, l| Arc::strong_count(l) > 1);
+        map.entry(payer).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
     }
 
-    /// JANA registers the decree DIRECTLY (JANUS never trusts IMPER alone). The raw bytes are
-    /// persisted first: same id + identical bytes is idempotent across restarts, different bytes
-    /// for the same id is refused (fix 7).
+    /// Number of payer lock entries currently held in the map (tests / metrics).
+    pub async fn payer_lock_entries(&self) -> usize {
+        self.payer_locks.lock().await.len()
+    }
+
+    /// JANA registers the decree DIRECTLY (JANUS never trusts IMPER alone). Order (round 2):
+    /// strict parse -> policy validation -> persist -> in-memory insert, all under the state lock,
+    /// so an invalid decree is never persisted. Same id + identical bytes is idempotent (also
+    /// across restarts); different bytes for the same id is DECREE_ALREADY_REGISTERED; a ledger
+    /// I/O error is LEDGER_UNAVAILABLE (fail closed, never confused with a conflict).
     pub async fn register_decree_bytes(&self, raw: &[u8]) -> RegisterDecreeResponse {
         let res = match parser::parse_decree(raw) {
-            Ok(d) => {
-                let id = hex16(&d.decree_id);
-                match self.state.lock().await.ledger.register_decree(id, raw.to_vec()).await {
-                    Ok(()) => self.register_decree(d).await,
-                    Err(e) => Err(Rejection::new(R::DecreeAlreadyRegistered, e.to_string())),
+            Ok(d) => match self.validate_decree(&d) {
+                Ok(()) => {
+                    let mut st = self.state.lock().await;
+                    match st.ledger.register_decree(hex16(&d.decree_id), raw.to_vec()).await {
+                        Ok(DecreeRegistration::New | DecreeRegistration::Same) => {
+                            st.decrees.entry(d.decree_id).or_insert(d);
+                            Ok(())
+                        }
+                        Ok(DecreeRegistration::Conflict) => Err(Rejection::new(
+                            R::DecreeAlreadyRegistered,
+                            "decree_id already registered with different content",
+                        )),
+                        Err(e) => Err(Rejection::new(R::LedgerUnavailable, e.to_string())),
+                    }
                 }
-            }
+                Err(r) => Err(r),
+            },
             Err(r) => Err(r),
         };
         match res {
@@ -81,7 +103,8 @@ impl Vault {
         }
     }
 
-    pub async fn register_decree(&self, d: ParsedDecree) -> Result<(), Rejection> {
+    /// Policy checks on a parsed decree (no state change).
+    fn validate_decree(&self, d: &ParsedDecree) -> Result<(), Rejection> {
         let now = (self.clock)();
         if d.max_price_units == 0 {
             return Err(Rejection::new(R::AmountZero, "max_price_units must be > 0"));
@@ -98,6 +121,13 @@ impl Vault {
         if d.payer == alloy::primitives::Address::ZERO {
             return Err(Rejection::new(R::PayerInvalid, "payer_address is zero"));
         }
+        Ok(())
+    }
+
+    /// In-memory registration of an already-parsed decree (not persisted). Kept for embedders;
+    /// the gRPC path uses [`Vault::register_decree_bytes`].
+    pub async fn register_decree(&self, d: ParsedDecree) -> Result<(), Rejection> {
+        self.validate_decree(&d)?;
         let mut st = self.state.lock().await;
         if st.decrees.contains_key(&d.decree_id) {
             return Err(Rejection::new(R::DecreeAlreadyRegistered, "decree_id already registered"));
@@ -157,8 +187,10 @@ impl Vault {
                 return Self::rejected(base, &Rejection::new(R::LedgerUnavailable, e.to_string()));
             }
             let mut reserve_err = None;
-            if v.outcome.is_ok() {
-                if let Err(e) = st.ledger.reserve(id.clone(), part, total_parts, amount, total, deadline, now).await {
+            if let Ok(vd) = &v.outcome {
+                // Record payer + pinned nonce so the reconciler can later prove a lost tx dead.
+                let (payer_hex, tx_nonce) = (format!("{:#x}", vd.payer()), vd.attestation().payer_nonce());
+                if let Err(e) = st.ledger.reserve(id.clone(), part, total_parts, amount, total, deadline, now, payer_hex, tx_nonce).await {
                     reserve_err = Some(e);
                 }
             }
@@ -177,7 +209,7 @@ impl Vault {
         let outcome = self.settler.settle(verified).await;
         let (status, hash, msg) = match outcome {
             SettleOutcome::NotSent { reason, code } => {
-                let mut st = self.state.lock().await;
+                let st = self.state.lock().await;
                 if let Err(e) = st.ledger.release(id.clone(), part, amount, reserved_unix).await {
                     tracing::error!(decree = %id, part, "ledger release failed: {e}");
                 }
@@ -188,7 +220,7 @@ impl Vault {
                 (SettlementStatus::NotSent, String::new(), format!("verified; not_sent: {reason}"))
             }
             SettleOutcome::Reverted { tx_hash } => {
-                let mut st = self.state.lock().await;
+                let st = self.state.lock().await;
                 if let Err(e) = st.ledger.mark_reverted(id.clone(), part, tx_hash.clone(), amount, reserved_unix).await {
                     tracing::error!(decree = %id, part, "ledger mark_reverted failed: {e}");
                 }
@@ -196,7 +228,7 @@ impl Vault {
                 (SettlementStatus::Reverted, tx_hash, "reverted on chain: nothing moved".into())
             }
             SettleOutcome::Submitted { tx_hash } => {
-                let mut st = self.state.lock().await;
+                let st = self.state.lock().await;
                 if let Err(e) = st.ledger.mark_part(id.clone(), part, PartStatus::Submitted, tx_hash.clone()).await {
                     tracing::error!(decree = %id, part, "ledger mark_part failed: {e}");
                 }
@@ -204,7 +236,7 @@ impl Vault {
                 (SettlementStatus::Submitted, tx_hash, "submitted; awaiting confirmation".into())
             }
             SettleOutcome::Confirmed { tx_hash } => {
-                let mut st = self.state.lock().await;
+                let st = self.state.lock().await;
                 if let Err(e) = st.ledger.mark_part(id.clone(), part, PartStatus::Confirmed, tx_hash.clone()).await {
                     tracing::error!(decree = %id, part, "ledger mark_part failed: {e}");
                 }
@@ -222,6 +254,13 @@ impl Vault {
     }
 
     /// One reconciler sweep (fix 2). Called on startup and every `reconcile_interval_secs` by `main`.
+    ///
+    /// Per `submitted` part: Success -> CONFIRMED; Reverted -> REVERTED (spend released, hash kept).
+    /// A part with NO receipt is released only when it is provably dead (round 2): past
+    /// deadline + grace AND the payer's MINED nonce (read BEFORE the receipt) is already past the
+    /// nonce the tx was pinned to, i.e. another tx consumed that nonce and ours can never be mined.
+    /// Anything else (RPC error, nonce not yet consumed, unknown payer/nonce) leaves it submitted:
+    /// the reserved spend stays counted (fail closed).
     pub async fn reconcile_once(&self) -> usize {
         let now = (self.clock)();
         let grace = self.cfg.reconcile_grace_secs;
@@ -235,9 +274,15 @@ impl Vault {
         let mut touched = 0;
         for part in due {
             let hash = part.tx_hash.clone();
+            // Mined nonce FIRST: if the receipt were read first, our tx could be mined in between
+            // and look "missing with the nonce consumed".
+            let mined = match part.payer.parse::<alloy::primitives::Address>() {
+                Ok(a) if part.tx_nonce >= 0 => self.chain.mined_nonce(a).await.ok(),
+                _ => None,
+            };
             match self.chain.receipt(&hash).await {
                 Ok(TxReceipt::Success) => {
-                    let mut st = self.state.lock().await;
+                    let st = self.state.lock().await;
                     if let Err(e) = st.ledger.mark_part(part.intent.clone(), part.part, PartStatus::Confirmed, hash.clone()).await {
                         tracing::warn!("reconciler: mark_part confirmed: {e}");
                     } else {
@@ -245,15 +290,19 @@ impl Vault {
                     }
                 }
                 Ok(TxReceipt::Reverted) => {
-                    let mut st = self.state.lock().await;
+                    let st = self.state.lock().await;
                     if let Err(e) = st.ledger.mark_reverted(part.intent.clone(), part.part, hash.clone(), part.amount_units, part.reserved_unix).await {
                         tracing::warn!("reconciler: mark_reverted: {e}");
                     } else {
                         touched += 1;
                     }
                 }
-                Err(ChainError::NotFound(_)) if now > part.deadline_unix + grace => {
-                    let mut st = self.state.lock().await;
+                Err(ChainError::NotFound(_))
+                    if now > part.deadline_unix.saturating_add(grace)
+                        && mined.is_some_and(|n| part.tx_nonce >= 0 && n > part.tx_nonce as u64) =>
+                {
+                    tracing::warn!(decree = %part.intent, part = part.part, %hash, "reconciler: tx provably dropped (nonce consumed elsewhere); releasing");
+                    let st = self.state.lock().await;
                     if let Err(e) = st.ledger.release(part.intent.clone(), part.part, part.amount_units, part.reserved_unix).await {
                         tracing::warn!("reconciler: release: {e}");
                     } else {
@@ -266,31 +315,10 @@ impl Vault {
         touched
     }
 
-    /// Prune burned nonces whose proposal deadline is past. Called by the periodic pruner in `main`.
+    /// Prune burned nonces more than `NONCE_PRUNE_MARGIN_SECS` past their proposal deadline.
+    /// Called by the periodic pruner in `main`.
     pub async fn prune_nonces(&self, now_unix: i64) -> Result<usize, crate::ledger::LedgerError> {
         self.state.lock().await.ledger.prune_expired_nonces(now_unix).await
-    }
-
-    /// Harness only (`janus-vault check --assume-part1-confirmed`): after a receipt, mark any
-    /// `reserved` part 1 as CONFIRMED so the following part 2 can be exercised without a settler
-    /// that actually sends. `serve` never calls this.
-    pub async fn assume_part1_confirmed(&self) {
-        let due = match self.state.lock().await.ledger.due_submitted().await {
-            Ok(_) => {}
-            Err(_) => {}
-        };
-        let _ = due;
-        // Reserved part rows for any decree whose part 1 is still `reserved`.
-        // `due_submitted` only returns `submitted`; walk `parts` for a fresh decree instead.
-        let mut st = self.state.lock().await;
-        let ids: Vec<String> = st.decrees.keys().map(hex16).collect();
-        for id in ids {
-            if let Ok(parts) = st.ledger.parts(id.clone()).await {
-                if let Some(p1) = parts.iter().find(|p| p.part == 1 && p.status == PartStatus::Reserved).cloned() {
-                    let _ = st.ledger.mark_part(id, 1, PartStatus::Confirmed, p1.tx_hash).await;
-                }
-            }
-        }
     }
 }
 

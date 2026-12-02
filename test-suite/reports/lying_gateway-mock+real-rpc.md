@@ -1,4 +1,4 @@
-# lying_gateway — 2026-12-02 00:28 PST
+# lying_gateway — 2026-12-02 02:28 PST
 
 Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 
@@ -34,5 +34,13 @@ Mode: mock chain + real Arbitrum Sepolia (read-only). Nothing sent.
 | mock | token_no_code | ONCHAIN_TOKEN_NO_CODE | ONCHAIN_TOKEN_NO_CODE | PASS |
 | mock | decimals_18 | ONCHAIN_DECIMALS_MISMATCH | ONCHAIN_DECIMALS_MISMATCH | PASS |
 | mock | rpc_down | ONCHAIN_RPC_UNAVAILABLE | ONCHAIN_RPC_UNAVAILABLE | PASS |
+| mock | split_skip_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| real | split_skip_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_part2_without_part1 | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| real | split_part2_without_part1 | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_wrong_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| real | split_wrong_first_part | PART_SPLIT_INVALID | PART_SPLIT_INVALID | PASS |
+| mock | split_total_lie | AMOUNT_OVER_MAX_PRICE | AMOUNT_OVER_MAX_PRICE | PASS |
+| real | split_total_lie | AMOUNT_OVER_MAX_PRICE | AMOUNT_OVER_MAX_PRICE | PASS |
 
-**PASS 30 / FAIL 0 / SKIP 4**
+**PASS 38 / FAIL 0 / SKIP 4**

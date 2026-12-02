@@ -1,5 +1,5 @@
-//! JANUS's OWN view of the chain. Read-only except for [`ChainReader::send_provider`], which the
-//! settler borrows only after `symmetry::verify` has run. Used by `symmetry::verify` for the
+//! JANUS's OWN view of the chain. Read-only except for [`ChainReader::send_providers`], which the
+//! settler uses (to broadcast one already-signed tx) only after `symmetry::verify` has run. Used by `symmetry::verify` for the
 //! mandatory independent on-chain check and by the reconciler.
 //!
 //! * [`AlloyChainReader`]: real JSON-RPC (alloy).
@@ -67,9 +67,17 @@ pub trait ChainReader: Send + Sync {
     async fn nonce(&self, a: Address) -> Result<u64, ChainError>;
     /// Mined receipt for `tx_hash` (0x-prefixed hex). `NotFound` when the node has no such tx.
     async fn receipt(&self, tx_hash: &str) -> Result<TxReceipt, ChainError>;
-    /// A provider suitable for *sending*, backed by the same endpoint(s) the reads used.
-    /// `None` for readers that cannot send (mock, unavailable).
-    fn send_provider(&self) -> Option<DynProvider>;
+    /// Transaction count of `a` in the latest MINED block (excludes the mempool). Used by the
+    /// reconciler: once this is past a stuck tx's nonce and the tx has no receipt, that tx can
+    /// never be mined. Default: unsupported, which the reconciler treats as "do not release".
+    async fn mined_nonce(&self, _a: Address) -> Result<u64, ChainError> {
+        Err(ChainError::Unavailable("mined_nonce not supported by this reader".into()))
+    }
+    /// Providers for *broadcasting* a signed tx: every real endpoint behind this reader, so the
+    /// same raw tx goes to all of them. Empty for readers that cannot send (mock, unavailable).
+    fn send_providers(&self) -> Vec<DynProvider> {
+        Vec::new()
+    }
     fn describe(&self) -> String;
     /// What kind of reader this is. Default `Mock` (safe: only `AlloyChainReader` says `Real`).
     fn kind(&self) -> ChainKind {
@@ -100,16 +108,40 @@ impl AlloyChainReader {
     }
 }
 
+/// Replace every `http(s)://...` / `ws(s)://...` token with `<rpc-url>`. RPC URLs often embed an
+/// API key, and transport errors (reqwest) quote the URL; these messages end up in receipts and
+/// logs, so every chain error is redacted at the source.
+pub fn redact_urls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    loop {
+        let next = ["https://", "http://", "wss://", "ws://"].iter().filter_map(|p| rest.find(p)).min();
+        match next {
+            None => {
+                out.push_str(rest);
+                return out;
+            }
+            Some(i) => {
+                out.push_str(&rest[..i]);
+                out.push_str("<rpc-url>");
+                let tail = &rest[i..];
+                let end = tail.find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | ',' | '>')).unwrap_or(tail.len());
+                rest = &tail[end..];
+            }
+        }
+    }
+}
+
 fn transport<E: std::fmt::Display>(e: E) -> ChainError {
-    ChainError::Unavailable(e.to_string())
+    ChainError::Unavailable(redact_urls(&e.to_string()))
 }
 
 fn call_err(e: alloy::contract::Error) -> ChainError {
     use alloy::contract::Error as E;
     match e {
-        E::TransportError(t) if t.is_error_resp() => ChainError::CallFailed(t.to_string()),
-        E::TransportError(t) => ChainError::Unavailable(t.to_string()),
-        other => ChainError::CallFailed(other.to_string()),
+        E::TransportError(t) if t.is_error_resp() => ChainError::CallFailed(redact_urls(&t.to_string())),
+        E::TransportError(t) => ChainError::Unavailable(redact_urls(&t.to_string())),
+        other => ChainError::CallFailed(redact_urls(&other.to_string())),
     }
 }
 
@@ -135,7 +167,8 @@ impl ChainReader for AlloyChainReader {
     }
     async fn receipt(&self, tx_hash: &str) -> Result<TxReceipt, ChainError> {
         use alloy::primitives::B256;
-        let h: B256 = tx_hash.trim().parse().map_err(|_| ChainError::NotFound(tx_hash.into()))?;
+        // A malformed hash is a CallFailed, never NotFound: NotFound can lead to a release.
+        let h: B256 = tx_hash.trim().parse().map_err(|_| ChainError::CallFailed(format!("malformed tx hash {tx_hash}")))?;
         match self.provider.get_transaction_receipt(h).await {
             Ok(Some(r)) if r.status() => Ok(TxReceipt::Success),
             Ok(Some(_)) => Ok(TxReceipt::Reverted),
@@ -143,8 +176,11 @@ impl ChainReader for AlloyChainReader {
             Err(e) => Err(transport(e)),
         }
     }
-    fn send_provider(&self) -> Option<DynProvider> {
-        Some(self.provider.clone())
+    async fn mined_nonce(&self, a: Address) -> Result<u64, ChainError> {
+        self.provider.get_transaction_count(a).latest().await.map_err(transport)
+    }
+    fn send_providers(&self) -> Vec<DynProvider> {
+        vec![self.provider.clone()]
     }
     fn describe(&self) -> String {
         "alloy json-rpc (read-only)".into()
@@ -183,9 +219,6 @@ impl ChainReader for UnavailableChain {
     async fn receipt(&self, _: &str) -> Result<TxReceipt, ChainError> {
         Err(ChainError::Unavailable(self.reason.clone()))
     }
-    fn send_provider(&self) -> Option<DynProvider> {
-        None
-    }
     fn describe(&self) -> String {
         format!("unavailable ({})", self.reason)
     }
@@ -197,7 +230,7 @@ impl ChainReader for UnavailableChain {
 // ------------------------------------------------------------------------------------------
 
 /// N real readers. Every read needs at least `quorum` identical answers or it fails closed as
-/// `Unavailable`. When the answers disagree, the first value with a quorum wins; ties fail.
+/// `Unavailable`. `quorum` must be a strict majority of N, so at most one value can reach it.
 pub struct QuorumChainReader {
     readers: Vec<Arc<dyn ChainReader>>,
     quorum: usize,
@@ -210,6 +243,11 @@ impl QuorumChainReader {
         }
         if quorum == 0 || quorum > readers.len() {
             return Err(format!("quorum {quorum} must be 1..={}", readers.len()));
+        }
+        // Strict majority: with 2*quorum <= n two different answers could each reach quorum
+        // (e.g. 2 honest + 2 lying of 4), and "first one wins" would be arbitrary.
+        if 2 * quorum <= readers.len() {
+            return Err(format!("quorum {quorum} of {} must be a strict majority (> {})", readers.len(), readers.len() / 2));
         }
         Ok(Self { readers, quorum })
     }
@@ -298,8 +336,15 @@ impl ChainReader for QuorumChainReader {
         }
         Err(ChainError::Unavailable(format!("receipt: no quorum on {h}")))
     }
-    fn send_provider(&self) -> Option<DynProvider> {
-        self.readers.iter().find_map(|r| r.send_provider())
+    async fn mined_nonce(&self, a: Address) -> Result<u64, ChainError> {
+        self.vote("mined_nonce", move |r| async move { r.mined_nonce(a).await }).await
+    }
+    fn send_providers(&self) -> Vec<DynProvider> {
+        // Only when every inner reader is real (same rule as `kind`); then broadcast to all.
+        if self.kind() != ChainKind::Real {
+            return Vec::new();
+        }
+        self.readers.iter().flat_map(|r| r.send_providers()).collect()
     }
     fn describe(&self) -> String {
         format!("quorum {}/{} [{}]", self.quorum, self.readers.len(), self.readers.iter().map(|r| r.describe()).collect::<Vec<_>>().join(", "))
@@ -329,6 +374,8 @@ pub struct MockChain {
     pub nonces: HashMap<Address, u64>,
     /// tx_hash -> receipt
     pub receipts: HashMap<String, TxReceipt>,
+    /// Latest MINED nonce per address. Falls back to `nonces` when absent.
+    pub mined_nonces: HashMap<Address, u64>,
     /// When set, every call fails with this error (simulates a dead / lying RPC).
     pub fail_all: Option<ChainError>,
     /// Number of RPC calls answered (lets tests prove the check really ran).
@@ -440,8 +487,9 @@ impl ChainReader for MockChain {
         self.tick()?;
         self.receipts.get(h).copied().ok_or_else(|| ChainError::NotFound(h.into()))
     }
-    fn send_provider(&self) -> Option<DynProvider> {
-        None
+    async fn mined_nonce(&self, a: Address) -> Result<u64, ChainError> {
+        self.tick()?;
+        Ok(*self.mined_nonces.get(&a).or_else(|| self.nonces.get(&a)).unwrap_or(&0))
     }
     fn describe(&self) -> String {
         format!("mock chain {}", self.chain_id)
@@ -464,7 +512,6 @@ mod tests {
             async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::from(1u64)) }
             async fn nonce(&self, _: Address) -> Result<u64, ChainError> { Ok(0) }
             async fn receipt(&self, _: &str) -> Result<TxReceipt, ChainError> { Err(ChainError::NotFound("x".into())) }
-            fn send_provider(&self) -> Option<DynProvider> { None }
             fn describe(&self) -> String { format!("k{}", self.0) }
             fn kind(&self) -> ChainKind { self.1 }
         }
@@ -494,7 +541,7 @@ mod tests {
 
     #[tokio::test]
     async fn quorum_kind_downgrades_on_any_mock() {
-        let q = QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Mock)], 1).unwrap();
+        let q = QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Mock)], 2).unwrap();
         assert_eq!(q.kind(), ChainKind::Mock);
     }
 
@@ -503,11 +550,31 @@ mod tests {
         assert!(QuorumChainReader::new(vec![], 1).is_err());
         assert!(QuorumChainReader::new(vec![reader(1, ChainKind::Real)], 0).is_err());
         assert!(QuorumChainReader::new(vec![reader(1, ChainKind::Real)], 2).is_err());
+        // not a strict majority: 1 of 2, 2 of 4
+        assert!(QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Real)], 1).is_err());
+        let four = (0..4).map(|_| reader(1, ChainKind::Real)).collect();
+        assert!(QuorumChainReader::new(four, 2).is_err());
+    }
+
+    #[test]
+    fn urls_are_redacted_from_errors() {
+        let e = redact_urls("error sending request for url (https://arb.example/v2/SECRETKEY): connection refused");
+        assert!(!e.contains("SECRETKEY") && !e.contains("arb.example"), "{e}");
+        assert!(e.contains("<rpc-url>") && e.contains("connection refused"));
+        assert_eq!(redact_urls("no url here"), "no url here");
+        assert_eq!(redact_urls("a http://x/y b wss://z c"), "a <rpc-url> b <rpc-url> c");
+    }
+
+    #[tokio::test]
+    async fn quorum_mixed_mock_never_offers_send_providers() {
+        let q = QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Mock)], 2).unwrap();
+        assert!(q.send_providers().is_empty());
     }
 
     #[tokio::test]
     async fn quorum_too_few_answers_fails() {
         let q = QuorumChainReader::new(vec![reader(1, ChainKind::Real), reader(1, ChainKind::Real)], 2).unwrap();
+        assert_eq!(q.chain_id().await.unwrap(), 1);
         // Only one reader can answer a call the other does not have; simulate with a poisoned reader.
         struct Bad;
         #[tonic::async_trait]
@@ -519,7 +586,6 @@ mod tests {
             async fn eth_balance(&self, _: Address) -> Result<U256, ChainError> { Ok(U256::from(1u64)) }
             async fn nonce(&self, _: Address) -> Result<u64, ChainError> { Ok(0) }
             async fn receipt(&self, _: &str) -> Result<TxReceipt, ChainError> { Err(ChainError::NotFound("x".into())) }
-            fn send_provider(&self) -> Option<DynProvider> { None }
             fn describe(&self) -> String { "bad".into() }
         }
         let q2 = QuorumChainReader::new(vec![reader(1, ChainKind::Real), Arc::new(Bad)], 2).unwrap();

@@ -77,6 +77,29 @@ pub struct PartRecord {
     pub reserved_unix: i64,
 }
 
+impl PartRecord {
+    /// A reverted part moved nothing and its spend was released: for the split rules it is as if
+    /// it was never attempted, so the same part can be retried with a fresh proposal.
+    pub fn is_live(&self) -> bool {
+        self.status != PartStatus::Reverted
+    }
+}
+
+/// Outcome of persisting a decree registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecreeRegistration {
+    /// First time this id was seen.
+    New,
+    /// Same id, byte-identical decree (e.g. JANA re-registering after a JANUS restart).
+    Same,
+    /// Same id, different content: refused.
+    Conflict,
+}
+
+/// Burned nonces are pruned only this long after their proposal deadline, so a wall clock that
+/// steps backwards by less than this cannot re-open a pruned nonce for replay.
+pub const NONCE_PRUNE_MARGIN_SECS: i64 = 3_600;
+
 /// Everything the symmetry check reads from the ledger for one proposal, read in one go.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LedgerView {
@@ -88,8 +111,13 @@ pub struct LedgerView {
 }
 
 impl LedgerView {
+    /// The LIVE record for part `n` (reverted attempts are ignored: they moved nothing).
     pub fn part(&self, n: u32) -> Option<&PartRecord> {
-        self.parts.iter().find(|p| p.part == n)
+        self.parts.iter().find(|p| p.part == n && p.is_live())
+    }
+    /// True when any part of the decree is reserved, submitted or confirmed.
+    pub fn has_live_parts(&self) -> bool {
+        self.parts.iter().any(PartRecord::is_live)
     }
 }
 
@@ -102,12 +130,15 @@ pub struct DuePart {
     pub tx_hash: String,
     pub reserved_unix: i64,
     pub deadline_unix: i64,
+    /// Payer address (0x hex) and the payer nonce the tx was pinned to.
+    pub payer: String,
+    pub tx_nonce: i64,
 }
 
+/// One unit of work for the ledger thread. The closure carries its own reply channel, so any
+/// result type can come back without a per-type variant.
 enum Job {
-    Open(String, oneshot::Sender<LedgerResult<Connection>>),
-    Read(Box<dyn FnOnce(&mut Connection) -> LedgerResult<LedgerView> + Send>, oneshot::Sender<LedgerResult<LedgerView>>),
-    Apply(Box<dyn FnOnce(&mut Connection) -> LedgerResult<()> + Send>, oneshot::Sender<LedgerResult<()>>),
+    Run(Box<dyn FnOnce(&mut Connection) + Send>),
     Shutdown,
 }
 
@@ -148,26 +179,45 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
              tx_hash TEXT NOT NULL DEFAULT '',
              reserved_unix INTEGER NOT NULL DEFAULT 0,
              deadline_unix INTEGER NOT NULL DEFAULT 0,
+             payer TEXT NOT NULL DEFAULT '',
+             tx_nonce INTEGER NOT NULL DEFAULT -1,
              PRIMARY KEY (intent, part)
+         );
+         -- History of reverted attempts, kept when a reverted part is retried.
+         CREATE TABLE IF NOT EXISTS reverted_part (
+             intent TEXT NOT NULL,
+             part INTEGER NOT NULL,
+             amount INTEGER NOT NULL,
+             tx_hash TEXT NOT NULL,
+             reserved_unix INTEGER NOT NULL,
+             archived_unix INTEGER NOT NULL
          );",
     )
 }
 
-/// Add columns that round-1 databases lack. Runs after `migrate`; ignores "duplicate column".
-fn upgrade(conn: &Connection) {
+/// Add columns that round-1 databases lack. Runs after `migrate`. Only "duplicate column" (the
+/// column is already there) is ignored; any other error fails the open (fail closed).
+fn upgrade(conn: &Connection) -> LedgerResult<()> {
     for stmt in [
         "ALTER TABLE used_nonce ADD COLUMN deadline_unix INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE decree_part ADD COLUMN reserved_unix INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE decree_part ADD COLUMN deadline_unix INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE decree_part ADD COLUMN payer TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE decree_part ADD COLUMN tx_nonce INTEGER NOT NULL DEFAULT -1",
     ] {
-        let _ = conn.execute(stmt, []);
+        if let Err(e) = conn.execute(stmt, []) {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e.into());
+            }
+        }
     }
+    Ok(())
 }
 
 fn open_conn(path: &str) -> LedgerResult<Connection> {
     let mut conn = Connection::open(path)?;
     migrate(&mut conn)?;
-    upgrade(&conn);
+    upgrade(&conn)?;
     Ok(conn)
 }
 
@@ -178,9 +228,7 @@ impl Ledger {
         let join = std::thread::Builder::new().name("janus-ledger".into()).spawn(move || {
             while let Ok(job) = rx.recv() {
                 match job {
-                    Job::Open(_, _) => {}
-                    Job::Read(f, out) => { let _ = out.send(f(&mut conn)); }
-                    Job::Apply(f, out) => { let _ = out.send(f(&mut conn)); }
+                    Job::Run(f) => f(&mut conn),
                     Job::Shutdown => break,
                 }
             }
@@ -201,23 +249,43 @@ impl Ledger {
         Self::open(":memory:").await
     }
 
-    async fn read<T, F>(&self, f: F) -> LedgerResult<T>
+    /// Synchronous open for non-async callers (tests, tools). Do not call on a tokio worker.
+    pub fn open_blocking(path: &str) -> LedgerResult<Self> {
+        Self::spawn(path)
+    }
+
+    pub fn open_memory_blocking() -> LedgerResult<Self> {
+        Self::spawn(":memory:")
+    }
+
+    /// Run `f` on the ledger thread and await its result. A dead thread (e.g. after a panic) or a
+    /// lost reply is an error, never a default value: callers fail closed with LEDGER_UNAVAILABLE.
+    async fn run<T, F>(&self, f: F) -> LedgerResult<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> LedgerResult<T> + Send + 'static,
     {
         let (out, rx) = oneshot::channel();
-        self.tx.send(Job::Read(Box::new(f), out)).map_err(|_| LedgerError::from_msg("ledger thread gone"))?;
+        let job: Box<dyn FnOnce(&mut Connection) + Send> = Box::new(move |c| {
+            let _ = out.send(f(c));
+        });
+        self.tx.send(Job::Run(job)).map_err(|_| LedgerError::from_msg("ledger thread gone"))?;
         rx.await.map_err(|_| LedgerError::from_msg("ledger reply lost"))?
+    }
+
+    async fn read<T, F>(&self, f: F) -> LedgerResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> LedgerResult<T> + Send + 'static,
+    {
+        self.run(f).await
     }
 
     async fn apply<F>(&self, f: F) -> LedgerResult<()>
     where
         F: FnOnce(&mut Connection) -> LedgerResult<()> + Send + 'static,
     {
-        let (out, rx) = oneshot::channel();
-        self.tx.send(Job::Apply(Box::new(f), out)).map_err(|_| LedgerError::from_msg("ledger thread gone"))?;
-        rx.await.map_err(|_| LedgerError::from_msg("ledger reply lost"))?
+        self.run(f).await
     }
 
     pub async fn nonce_used(&self, nonce: String) -> LedgerResult<bool> {
@@ -242,7 +310,7 @@ impl Ledger {
         }).await
     }
 
-    async fn parts_inner(c: &Connection, intent: &str) -> LedgerResult<Vec<PartRecord>> {
+    fn parts_inner(c: &Connection, intent: &str) -> LedgerResult<Vec<PartRecord>> {
         let mut st = c.prepare(
             "SELECT part, total_parts, amount, total, status, tx_hash, reserved_unix FROM decree_part WHERE intent = ?1 ORDER BY part",
         )?;
@@ -296,16 +364,28 @@ impl Ledger {
     /// Reserve spend *before* broadcasting so concurrent proposals cannot exceed limits, and record
     /// the part as `reserved`. One transaction: either all three rows change or none do. Fails if
     /// the part is already recorded (a part can only be paid once per decree).
+    ///
+    /// A previously REVERTED row for the same part is archived to `reverted_part` (its hash is
+    /// kept) and replaced; any other existing row makes the reserve fail.
+    #[allow(clippy::too_many_arguments)]
     pub async fn reserve(
         &self, intent: String, part: u32, total_parts: u32, amount: u64, total: u64, deadline_unix: i64, now_unix: i64,
+        payer: String, tx_nonce: u64,
     ) -> LedgerResult<()> {
-        let (amount_i, total_i) = (to_i64(amount)?, to_i64(total)?);
+        let (amount_i, total_i, nonce_i) = (to_i64(amount)?, to_i64(total)?, to_i64(tx_nonce)?);
         self.apply(move |c| {
             let tx = c.transaction()?;
             tx.execute(
-                "INSERT INTO decree_part (intent, part, total_parts, amount, total, status, reserved_unix, deadline_unix)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![intent, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str(), now_unix, deadline_unix],
+                "INSERT INTO reverted_part (intent, part, amount, tx_hash, reserved_unix, archived_unix)
+                 SELECT intent, part, amount, tx_hash, reserved_unix, ?3 FROM decree_part
+                 WHERE intent = ?1 AND part = ?2 AND status = 'reverted'",
+                params![intent, part, now_unix],
+            )?;
+            tx.execute("DELETE FROM decree_part WHERE intent = ?1 AND part = ?2 AND status = 'reverted'", params![intent, part])?;
+            tx.execute(
+                "INSERT INTO decree_part (intent, part, total_parts, amount, total, status, reserved_unix, deadline_unix, payer, tx_nonce)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![intent, part, total_parts, amount_i, total_i, PartStatus::Reserved.as_str(), now_unix, deadline_unix, payer, nonce_i],
             )?;
             tx.execute(
                 "INSERT INTO intent_spend (intent, units) VALUES (?1, ?2)
@@ -342,10 +422,14 @@ impl Ledger {
         let amount_i = to_i64(amount)?;
         self.apply(move |c| {
             let tx = c.transaction()?;
-            tx.execute(
-                "UPDATE decree_part SET status = ?3, tx_hash = ?4 WHERE intent = ?1 AND part = ?2",
+            // Only a part that is in flight (reserved / submitted) can revert; never a confirmed one.
+            let n = tx.execute(
+                "UPDATE decree_part SET status = ?3, tx_hash = ?4 WHERE intent = ?1 AND part = ?2 AND status IN ('reserved', 'submitted')",
                 params![intent, part, PartStatus::Reverted.as_str(), tx_hash],
             )?;
+            if n != 1 {
+                return Err(LedgerError::from_msg(format!("no in-flight part {part} for {intent} to mark reverted")));
+            }
             tx.execute("UPDATE intent_spend SET units = MAX(0, units - ?2) WHERE intent = ?1", params![intent, amount_i])?;
             tx.execute("UPDATE daily_spend SET units = MAX(0, units - ?2) WHERE day = ?1", params![day_of(reserved_unix), amount_i])?;
             tx.commit()?;
@@ -370,14 +454,17 @@ impl Ledger {
     pub async fn due_submitted(&self) -> LedgerResult<Vec<DuePart>> {
         self.read(|c| {
             let mut st = c.prepare(
-                "SELECT intent, part, amount, tx_hash, reserved_unix, deadline_unix FROM decree_part WHERE status = 'submitted' ORDER BY reserved_unix",
+                "SELECT intent, part, amount, tx_hash, reserved_unix, deadline_unix, payer, tx_nonce FROM decree_part WHERE status = 'submitted' ORDER BY reserved_unix",
             )?;
             let rows = st.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?))
+                Ok((
+                    (r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?),
+                    (r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?, r.get::<_, i64>(7)?),
+                ))
             })?;
             let mut out = vec![];
             for row in rows {
-                let (intent, part, amount, tx_hash, reserved_unix, deadline_unix) = row?;
+                let ((intent, part, amount, tx_hash), (reserved_unix, deadline_unix, payer, tx_nonce)) = row?;
                 out.push(DuePart {
                     intent,
                     part: u32::try_from(part).map_err(|_| LedgerError::from_msg("bad part"))?,
@@ -385,6 +472,8 @@ impl Ledger {
                     tx_hash,
                     reserved_unix,
                     deadline_unix,
+                    payer,
+                    tx_nonce,
                 });
             }
             Ok(out)
@@ -394,20 +483,24 @@ impl Ledger {
     /// Drop burned nonces whose proposal deadline is in the past. A past-deadline proposal is
     /// rejected as `DEADLINE_INVALID` before the nonce matters, so pruning cannot re-open a replay.
     /// Returns how many rows were removed.
+    /// Rows are kept for [`NONCE_PRUNE_MARGIN_SECS`] past their deadline (clock-step safety).
     pub async fn prune_expired_nonces(&self, now_unix: i64) -> LedgerResult<usize> {
-        self.read(move |c| Ok(c.execute("DELETE FROM used_nonce WHERE deadline_unix > 0 AND deadline_unix < ?1", params![now_unix])?)).await
+        let cutoff = now_unix.saturating_sub(NONCE_PRUNE_MARGIN_SECS);
+        self.run(move |c| Ok(c.execute("DELETE FROM used_nonce WHERE deadline_unix > 0 AND deadline_unix < ?1", params![cutoff])?)).await
     }
 
     /// Idempotent decree registration. Same id + identical bytes = ok; different bytes = error.
-    pub async fn register_decree(&self, id: String, raw: Vec<u8>) -> LedgerResult<()> {
-        self.apply(move |c| {
+    /// A ledger I/O error is an `Err` (caller: LEDGER_UNAVAILABLE); a content conflict is
+    /// `Ok(Conflict)` (caller: DECREE_ALREADY_REGISTERED). The two are never conflated.
+    pub async fn register_decree(&self, id: String, raw: Vec<u8>) -> LedgerResult<DecreeRegistration> {
+        self.run(move |c| {
             let existing: Option<Vec<u8>> = c.query_row("SELECT raw FROM decree WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
             match existing {
-                Some(b) if b == raw => Ok(()),
-                Some(_) => Err(LedgerError::from_msg("decree already registered with different content")),
+                Some(b) if b == raw => Ok(DecreeRegistration::Same),
+                Some(_) => Ok(DecreeRegistration::Conflict),
                 None => {
                     c.execute("INSERT INTO decree (id, raw) VALUES (?1, ?2)", params![id, raw])?;
-                    Ok(())
+                    Ok(DecreeRegistration::New)
                 }
             }
         }).await
@@ -431,6 +524,8 @@ impl Drop for Ledger {
 mod tests {
     use super::*;
 
+    const P: &str = "0x00000000000000000000000000000000000000aa";
+
     async fn open_mem() -> Ledger {
         Ledger::open_memory().await.unwrap()
     }
@@ -449,7 +544,7 @@ mod tests {
     #[tokio::test]
     async fn day_rolls_over() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 1, 10, 10, 100_000, 86_400 * 5 + 10).await.unwrap();
+        l.reserve("a".into(), 1, 1, 10, 10, 100_000, 86_400 * 5 + 10, P.into(), 0).await.unwrap();
         assert_eq!(l.spent_today(86_400 * 5 + 20).await.unwrap(), 10);
         assert_eq!(l.spent_today(86_400 * 6 + 1).await.unwrap(), 0);
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
@@ -459,7 +554,7 @@ mod tests {
     #[tokio::test]
     async fn release_undoes_reserve() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 1, 10, 10, 100, 100).await.unwrap();
+        l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0).await.unwrap();
         l.release("a".into(), 1, 10, 100).await.unwrap();
         assert_eq!(l.spent_today(100).await.unwrap(), 0);
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
@@ -469,8 +564,8 @@ mod tests {
     #[tokio::test]
     async fn a_part_can_only_be_reserved_once() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
-        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.is_err());
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.is_err());
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
         assert_eq!(l.spent_today(100).await.unwrap(), 10);
     }
@@ -479,7 +574,7 @@ mod tests {
     async fn mark_part_requires_a_reservation() {
         let l = open_mem().await;
         assert!(l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.is_err());
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
         l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.unwrap();
         assert_eq!(l.parts("a".into()).await.unwrap()[0].status, PartStatus::Confirmed);
     }
@@ -490,7 +585,7 @@ mod tests {
         {
             let l = Ledger::open(&path).await.unwrap();
             l.burn_nonce("deadbeef".into(), 5_000, 1000).await.unwrap();
-            l.reserve("intent-x".into(), 1, 2, 42, 420, 5_000, 1000).await.unwrap();
+            l.reserve("intent-x".into(), 1, 2, 42, 420, 5_000, 1000, P.into(), 0).await.unwrap();
             l.mark_part("intent-x".into(), 1, PartStatus::Confirmed, "0xabc".into()).await.unwrap();
         }
         let l2 = Ledger::open(&path).await.unwrap();
@@ -515,7 +610,10 @@ mod tests {
         let l = open_mem().await;
         l.burn_nonce("old".into(), 500, 100).await.unwrap();
         l.burn_nonce("new".into(), 5_000, 100).await.unwrap();
-        assert_eq!(l.prune_expired_nonces(1_000).await.unwrap(), 1);
+        // Within the clock-step margin nothing is pruned, even though "old" is past its deadline.
+        assert_eq!(l.prune_expired_nonces(1_000).await.unwrap(), 0);
+        assert!(l.nonce_used("old".into()).await.unwrap());
+        assert_eq!(l.prune_expired_nonces(500 + NONCE_PRUNE_MARGIN_SECS + 1).await.unwrap(), 1);
         assert!(!l.nonce_used("old".into()).await.unwrap());
         assert!(l.nonce_used("new".into()).await.unwrap());
     }
@@ -523,19 +621,52 @@ mod tests {
     #[tokio::test]
     async fn reverted_keeps_row_and_releases_spend() {
         let l = open_mem().await;
-        l.reserve("a".into(), 1, 2, 10, 100, 100, 100).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
         l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.unwrap();
         assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 0);
         let p = l.parts("a".into()).await.unwrap();
         assert_eq!((p[0].status, p[0].tx_hash.as_str()), (PartStatus::Reverted, "0xrev"));
+        assert!(!p[0].is_live());
+    }
+
+    #[tokio::test]
+    async fn reverted_part_can_be_re_reserved_and_history_is_kept() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.unwrap();
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 200, P.into(), 1).await.unwrap();
+        let p = l.parts("a".into()).await.unwrap();
+        assert_eq!((p.len(), p[0].status), (1, PartStatus::Reserved));
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
+        let hist: i64 = l.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM reverted_part WHERE tx_hash = '0xrev'", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(hist, 1);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_part_cannot_be_marked_reverted_or_replaced() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 0).await.unwrap();
+        l.mark_part("a".into(), 1, PartStatus::Confirmed, "0x1".into()).await.unwrap();
+        assert!(l.mark_reverted("a".into(), 1, "0xrev".into(), 10, 100).await.is_err());
+        assert!(l.reserve("a".into(), 1, 2, 10, 100, 100, 100, P.into(), 1).await.is_err());
+        assert_eq!(l.spent_on_intent("a".into()).await.unwrap(), 10);
+    }
+
+    #[tokio::test]
+    async fn due_submitted_carries_payer_and_pinned_nonce() {
+        let l = open_mem().await;
+        l.reserve("a".into(), 1, 2, 10, 100, 777, 100, P.into(), 42).await.unwrap();
+        l.mark_part("a".into(), 1, PartStatus::Submitted, "0xs".into()).await.unwrap();
+        let d = l.due_submitted().await.unwrap();
+        assert_eq!((d[0].payer.as_str(), d[0].tx_nonce, d[0].deadline_unix), (P, 42, 777));
     }
 
     #[tokio::test]
     async fn decree_registration_is_idempotent_and_content_checked() {
         let l = open_mem().await;
-        l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap();
-        l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap();
-        assert!(l.register_decree("id".into(), vec![9]).await.is_err());
+        assert_eq!(l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap(), DecreeRegistration::New);
+        assert_eq!(l.register_decree("id".into(), vec![1, 2, 3]).await.unwrap(), DecreeRegistration::Same);
+        assert_eq!(l.register_decree("id".into(), vec![9]).await.unwrap(), DecreeRegistration::Conflict);
         assert_eq!(l.decree_bytes("id".into()).await.unwrap().unwrap(), vec![1, 2, 3]);
     }
 
@@ -543,10 +674,42 @@ mod tests {
     async fn broken_ledger_errors_instead_of_reading_zero() {
         let l = open_mem().await;
         l.apply(|c| {
-            c.execute_batch("DROP TABLE intent_spend; DROP TABLE used_nonce;").map_err(Into::into)
+            c.execute_batch("DROP TABLE intent_spend; DROP TABLE used_nonce; DROP TABLE decree;").map_err(Into::into)
         }).await.unwrap();
         assert!(l.spent_on_intent("a".into()).await.is_err());
         assert!(l.nonce_used("n".into()).await.is_err());
         assert!(l.burn_nonce("n".into(), 1, 1).await.is_err());
+        assert!(l.reserve("a".into(), 1, 1, 10, 10, 100, 100, P.into(), 0).await.is_err());
+        // an I/O error on registration is an Err, never mistaken for a content Conflict
+        assert!(l.register_decree("id".into(), vec![1]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn round1_database_is_upgraded_in_place() {
+        let path = tmp_path("upgrade");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE used_nonce (nonce TEXT PRIMARY KEY, seen_unix INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE intent_spend (intent TEXT PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
+                 CREATE TABLE daily_spend (day INTEGER PRIMARY KEY, units INTEGER NOT NULL CHECK (units >= 0));
+                 CREATE TABLE decree_part (intent TEXT NOT NULL, part INTEGER NOT NULL, total_parts INTEGER NOT NULL,
+                     amount INTEGER NOT NULL, total INTEGER NOT NULL, status TEXT NOT NULL,
+                     tx_hash TEXT NOT NULL DEFAULT '', PRIMARY KEY (intent, part));
+                 INSERT INTO used_nonce (nonce, seen_unix) VALUES ('old', 1);",
+            )
+            .unwrap();
+        }
+        let l = Ledger::open(&path).await.unwrap();
+        assert!(l.nonce_used("old".into()).await.unwrap());
+        // deadline_unix = 0 (unknown) rows are never pruned
+        assert_eq!(l.prune_expired_nonces(i64::MAX / 2).await.unwrap(), 0);
+        l.reserve("a".into(), 1, 2, 10, 100, 500, 100, P.into(), 3).await.unwrap();
+        l.mark_part("a".into(), 1, PartStatus::Submitted, "0xs".into()).await.unwrap();
+        assert_eq!(l.due_submitted().await.unwrap()[0].tx_nonce, 3);
+        drop(l);
+        // Re-open: the ALTERs now hit "duplicate column" and are ignored.
+        assert!(Ledger::open(&path).await.is_ok());
+        cleanup(&path);
     }
 }

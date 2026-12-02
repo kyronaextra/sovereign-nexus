@@ -102,10 +102,8 @@ async fn same_payer_serializes_settlement() {
     let mut p2 = proposal(80_000, 2);
     p2.decree_id = vec![8u8; 16];
     let start = Instant::now();
-    let (r1, r2) = tokio::join!(
-        v.verify_and_settle_bytes(&enc(&proposal(80_000, 1))),
-        v.verify_and_settle_bytes(&enc(&p2)),
-    );
+    let (b1, b2) = (enc(&proposal(80_000, 1)), enc(&p2));
+    let (r1, r2) = tokio::join!(v.verify_and_settle_bytes(&b1), v.verify_and_settle_bytes(&b2));
     // Both must succeed and the slow settler must have seen exactly two calls in 2*200ms.
     assert_eq!(r1.status, S::Confirmed as i32, "{}", r1.message);
     assert_eq!(r2.status, S::Confirmed as i32, "{}", r2.message);
@@ -129,10 +127,8 @@ async fn different_payers_run_concurrently() {
     let mut p2 = proposal(80_000, 2);
     p2.decree_id = vec![8u8; 16];
     let start = Instant::now();
-    let (r1, r2) = tokio::join!(
-        v.verify_and_settle_bytes(&enc(&proposal(80_000, 1))),
-        v.verify_and_settle_bytes(&enc(&p2)),
-    );
+    let (b1, b2) = (enc(&proposal(80_000, 1)), enc(&p2));
+    let (r1, r2) = tokio::join!(v.verify_and_settle_bytes(&b1), v.verify_and_settle_bytes(&b2));
     assert_eq!(r1.status, S::Confirmed as i32, "{}", r1.message);
     assert_eq!(r2.status, S::Confirmed as i32, "{}", r2.message);
     assert!(start.elapsed() < Duration::from_millis(380), "different payers should overlap, took {:?}", start.elapsed());
@@ -423,8 +419,11 @@ async fn reconciler_confirms_a_submitted_part() {
     let r2 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 2))).await;
     assert_eq!(reason(&r2), R::PartSplitInvalid);
     assert_eq!(v.reconcile_once().await, 1);
+    // Now part 2 verifies and reaches the settler (whose fixed outcome here is `submitted`).
     let r3 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 3))).await;
-    assert_eq!(r3.status, S::Confirmed as i32, "{}", r3.message);
+    assert!(r3.symmetry.as_ref().unwrap().ok, "{}", r3.message);
+    assert_eq!(r3.status, S::Submitted as i32, "{}", r3.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -443,18 +442,150 @@ async fn reconciler_releases_a_reverted_part() {
 }
 
 #[tokio::test]
-async fn reconciler_releases_not_found_after_grace() {
-    // No receipt in the mock chain and the proposal deadline is in the past + grace, so the part is
-    // released by the reconciler. Use a decree whose proposal deadline is before NOW + grace.
+async fn reconciler_reverted_receipt_on_single_part_releases_spend() {
     let mut chain = honest_chain();
     chain.receipts.insert("0xpend".into(), janus_vault::chain::TxReceipt::Reverted);
-    // Single part: no need for a grace window; the receipt exists so the revert path fires.
     let s = settler(SettleOutcome::Submitted { tx_hash: "0xpend".into() });
     let v = vault_with(Arc::new(chain), s.clone(), cfg());
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
     let r = v.verify_and_settle_bytes(&enc(&proposal(80_000, 1))).await;
     assert_eq!(r.status, S::Submitted as i32);
     assert_eq!(v.reconcile_once().await, 1);
+}
+
+// Round 2: a submitted part with NO receipt is released only when provably dead: past
+// deadline + grace AND the payer's mined nonce is already past the pinned tx nonce.
+async fn not_found_case(mined_nonce: u64, at: i64) -> (usize, Receipt) {
+    let mut chain = honest_chain(); // pending nonce 7 for PAYER; no receipts at all
+    chain.mined_nonces.insert(PAYER, mined_nonce);
+    let s = settler(SettleOutcome::Submitted { tx_hash: "0xlost".into() });
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
+    let clock_now = now.clone();
+    let clock: janus_vault::vault::Clock = Arc::new(move || clock_now.load(Ordering::SeqCst));
+    // Daily cap 250_000: the 200_000 probe below fits only if the first 100_000 was released.
+    let c = janus_vault::config::JanusConfig::from_toml_str("max_per_tx_units = 200000\nmax_daily_units = 250000\nrequire_two_part = false").unwrap();
+    let v = janus_vault::vault::Vault::new(c, Arc::new(chain), s.clone(), clock, Ledger::open_memory().await.unwrap());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r = v.verify_and_settle_bytes(&enc(&proposal(100_000, 1))).await;
+    assert_eq!(r.status, S::Submitted as i32, "{}", r.message);
+    now.store(at, Ordering::SeqCst);
+    let n = v.reconcile_once().await;
+    let mut d2 = decree();
+    d2.decree_id = vec![9u8; 16];
+    d2.max_price_units = 200_000;
+    d2.expires_at_unix = at + 600;
+    assert!(v.register_decree_bytes(&enc(&d2)).await.accepted);
+    let mut p = proposal(200_000, 2);
+    p.decree_id = vec![9u8; 16];
+    p.total_amount_units = 200_000;
+    p.deadline_unix = at + 60;
+    let probe = v.verify_and_settle_bytes(&enc(&p)).await;
+    (n, probe)
+}
+
+#[tokio::test]
+async fn reconciler_never_releases_a_missing_tx_whose_nonce_is_unconsumed() {
+    // Past deadline + grace, but mined nonce 7 == pinned nonce 7: the signed tx can still land.
+    let (n, probe) = not_found_case(7, NOW + 60 + 301).await;
+    assert_eq!(n, 0, "must stay submitted");
+    assert_eq!(reason(&probe), R::DailyLimit, "spend still counted: {}", probe.message);
+}
+
+#[tokio::test]
+async fn reconciler_never_releases_within_grace() {
+    let (n, _) = not_found_case(8, NOW + 60 + 10).await;
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn reconciler_releases_a_provably_dropped_tx() {
+    // Mined nonce 8 > pinned 7 and no receipt for our hash: another tx consumed the nonce.
+    let (n, probe) = not_found_case(8, NOW + 60 + 301).await;
+    assert_eq!(n, 1);
+    assert!(probe.symmetry.as_ref().unwrap().ok, "spend released: {}", probe.message);
+}
+
+// Round 2: revert-then-retry through the vault (not just the ledger).
+#[tokio::test]
+async fn reverted_part_one_can_be_retried_with_a_fresh_proposal() {
+    let s = settler(SettleOutcome::Reverted { tx_hash: "0xrev1".into() });
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r1 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!((r1.status, r1.tx_hash.as_str(), r1.amount_units), (S::Reverted as i32, "0xrev1", 0));
+    // Same nonce again: still a replay.
+    let replay = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!(reason(&replay), R::NonceReplay);
+    // Fresh nonce: part 1 verifies again (the reverted row does not block it).
+    let r2 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 2))).await;
+    assert!(r2.symmetry.as_ref().unwrap().ok, "{}", r2.message);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 2);
+    // A reverted part 1 never unlocks part 2.
+    let p2 = v.verify_and_settle_bytes(&enc(&two_part(72_000, 2, 80_000, 3))).await;
+    assert_eq!(reason(&p2), R::PartSplitInvalid);
+}
+
+#[tokio::test]
+async fn confirmed_part_one_cannot_be_retried() {
+    let s = settler(confirmed());
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    let r1 = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 1))).await;
+    assert_eq!(r1.status, S::Confirmed as i32);
+    let again = v.verify_and_settle_bytes(&enc(&two_part(8_000, 1, 80_000, 2))).await;
+    assert_eq!(reason(&again), R::PartSplitInvalid);
+    assert_eq!(s.calls.load(Ordering::SeqCst), 1);
+}
+
+// Round 2: the per-payer lock map is swept, so it cannot grow without bound.
+#[tokio::test]
+async fn payer_lock_map_is_swept() {
+    let s = settler(confirmed());
+    let v = vault_with(Arc::new(honest_chain()), s.clone(), cfg());
+    for i in 0..6u8 {
+        // one decree per payment (a single-part decree pays once), alternating two payers
+        let id = [20 + i; 16];
+        let d = mk_decree(id, if i % 2 == 0 { PAYER } else { PAYER2 });
+        assert!(v.register_decree_bytes(&enc(&d)).await.accepted);
+        let mut p = proposal(1_000, 10 + i);
+        p.decree_id = id.to_vec();
+        let r = v.verify_and_settle_bytes(&enc(&p)).await;
+        assert!(r.symmetry.as_ref().unwrap().ok, "{}", r.message);
+    }
+    // Only the most recent payer's (now idle) entry can remain until the next fetch sweeps it.
+    assert!(v.payer_lock_entries().await <= 1, "{}", v.payer_lock_entries().await);
+}
+
+// Round 2: registration distinguishes a content conflict from a broken ledger.
+#[tokio::test]
+async fn register_ledger_failure_is_ledger_unavailable_not_already_registered() {
+    let path = temp_db("regfail");
+    let v = vault_with_ledger(Arc::new(honest_chain()), settler(confirmed()), cfg(), Ledger::open(&path).await.unwrap());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch("DROP TABLE decree;").unwrap();
+    }
+    let resp = v.register_decree_bytes(&enc(&decree())).await;
+    assert!(!resp.accepted);
+    assert_eq!(resp.reason, R::LedgerUnavailable as i32, "{}", resp.message);
+    drop(v);
+    remove_db(&path);
+}
+
+#[tokio::test]
+async fn invalid_decree_is_never_persisted() {
+    let path = temp_db("reginvalid");
+    {
+        let v = vault_with_ledger(Arc::new(honest_chain()), settler(confirmed()), cfg(), Ledger::open(&path).await.unwrap());
+        let mut bad = decree();
+        bad.expires_at_unix = NOW - 1; // expired: fails policy validation
+        assert!(!v.register_decree_bytes(&enc(&bad)).await.accepted);
+    }
+    // The same id with valid content is accepted: the invalid one never claimed the id.
+    let v = vault_with_ledger(Arc::new(honest_chain()), settler(confirmed()), cfg(), Ledger::open(&path).await.unwrap());
+    assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
+    drop(v);
+    remove_db(&path);
 }
 
 // ---------------- real-chain guard (fix B) through the vault ----------------
@@ -506,13 +637,12 @@ impl ChainReader for SlowChain {
     async fn eth_balance(&self, a: Address) -> Result<U256, ChainError> { self.0.eth_balance(a).await }
     async fn nonce(&self, a: Address) -> Result<u64, ChainError> { self.0.nonce(a).await }
     async fn receipt(&self, h: &str) -> Result<janus_vault::chain::TxReceipt, ChainError> { self.0.receipt(h).await }
-    fn send_provider(&self) -> Option<alloy::providers::DynProvider> { None }
     fn describe(&self) -> String { "slow".into() }
 }
 
 #[tokio::test]
 async fn rpc_timeout_fails_closed() {
-    let c = janus_vault::config::JanusConfig::from_toml_str("rpc_timeout_ms = 50").unwrap();
+    let c = janus_vault::config::JanusConfig::from_toml_str("rpc_timeout_ms = 50\nrequire_two_part = false").unwrap();
     let s = settler(confirmed());
     let v = vault_with(Arc::new(SlowChain(honest_chain())), s.clone(), c);
     assert!(v.register_decree_bytes(&enc(&decree())).await.accepted);
@@ -553,7 +683,7 @@ async fn merchant_contract_rejected_unless_allowlisted() {
 
     let mut c = honest_chain();
     c.code_len.insert(MERCHANT, 500);
-    let cfg2 = janus_vault::config::JanusConfig::from_toml_str(&format!("merchant_contract_allowlist = [\"{MERCHANT}\"]")).unwrap();
+    let cfg2 = janus_vault::config::JanusConfig::from_toml_str(&format!("merchant_contract_allowlist = [\"{MERCHANT}\"]\nrequire_two_part = false")).unwrap();
     let (r, s, _) = run_with(c, proposal(50_000, 1), cfg2).await;
     assert!(r.symmetry.unwrap().ok);
     assert_eq!(s.calls.load(Ordering::SeqCst), 1);
@@ -582,7 +712,6 @@ async fn balance_read_failure_has_its_own_code() {
         async fn eth_balance(&self, a: Address) -> Result<U256, ChainError> { self.0.eth_balance(a).await }
         async fn nonce(&self, a: Address) -> Result<u64, ChainError> { self.0.nonce(a).await }
         async fn receipt(&self, h: &str) -> Result<janus_vault::chain::TxReceipt, ChainError> { self.0.receipt(h).await }
-        fn send_provider(&self) -> Option<alloy::providers::DynProvider> { None }
         fn describe(&self) -> String { "balance reverts".into() }
     }
     let s = settler(confirmed());

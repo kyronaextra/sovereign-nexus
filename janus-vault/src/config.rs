@@ -38,6 +38,11 @@ pub struct JanusConfig {
     pub signer_key_env: String,
     /// Seconds to wait for a receipt before reporting `submitted`.
     pub receipt_timeout_secs: u64,
+    /// Hard cap on `maxFeePerGas` (wei). A node quoting more than this makes JANUS refuse to sign.
+    pub max_fee_per_gas_wei: u64,
+    /// Hard cap on the tx gas limit. Arbitrum gas limits include the L1 data component, so this is
+    /// higher than on L1; an estimate above it makes JANUS refuse to sign.
+    pub max_gas_limit: u64,
     /// Part 1 of a two-part payment, in basis points of the total (IMPER splits; JANUS re-checks).
     pub first_part_bps: u64,
     /// When true, a payment large enough to split (>= 2 units) MUST arrive as two parts, so a
@@ -71,6 +76,8 @@ impl Default for JanusConfig {
             quorum: 1,
             signer_key_env: "JANUS_SIGNER_PRIVATE_KEY".into(),
             receipt_timeout_secs: 60,
+            max_fee_per_gas_wei: 2_000_000_000, // 2 gwei
+            max_gas_limit: 3_000_000,
             first_part_bps: 1000,
             require_two_part: true,
             db_path: "janus-ledger.sqlite".into(),
@@ -167,6 +174,14 @@ impl JanusConfig {
         if self.quorum == 0 || self.quorum > self.rpc_url_envs.len() {
             return Err(ConfigError::Invalid(format!("quorum {} must be 1..={}", self.quorum, self.rpc_url_envs.len())));
         }
+        if self.max_fee_per_gas_wei == 0 || self.max_gas_limit < 21_000 {
+            return Err(ConfigError::Invalid("max_fee_per_gas_wei must be > 0 and max_gas_limit >= 21000".into()));
+        }
+        if 2 * self.quorum <= self.rpc_url_envs.len() {
+            return Err(ConfigError::Invalid(format!(
+                "quorum {} of {} endpoints must be a strict majority", self.quorum, self.rpc_url_envs.len()
+            )));
+        }
         if self.reconcile_interval_secs == 0 {
             return Err(ConfigError::Invalid("reconcile_interval_secs must be > 0".into()));
         }
@@ -195,5 +210,7 @@ mod tests {
         assert!(JanusConfig::from_toml_str("quorum = 2").is_err(), "default rpc_url_envs has 1 entry");
         assert!(JanusConfig::from_toml_str("rpc_url_envs = [\"A\",\"B\"]\nquorum = 2").is_ok());
         assert!(JanusConfig::from_toml_str("rpc_url_envs = []").is_err());
+        assert!(JanusConfig::from_toml_str("rpc_url_envs = [\"A\",\"B\"]\nquorum = 1").is_err(), "1 of 2 is not a majority");
+        assert!(JanusConfig::from_toml_str("rpc_url_envs = [\"A\",\"B\",\"C\"]\nquorum = 2").is_ok());
     }
 }

@@ -329,7 +329,7 @@ pub enum RejectionReason {
     PartInvalid = 36,
     ProofInvalid = 37,
     PayerInvalid = 38,
-    /// part 1 not the configured bps, or part 2 without a part 1
+    /// part 1 not the configured bps, or part 2 without a confirmed part 1
     PartSplitInvalid = 39,
     /// Independent on-chain check (JANUS's own RPC; fail closed)
     OnchainRpcUnavailable = 50,
@@ -349,6 +349,8 @@ pub enum RejectionReason {
     SettlementStateChanged = 60,
     /// JANUS's durable ledger could not be read or written: fail closed, nothing is signed.
     LedgerUnavailable = 61,
+    /// The token answered but the balanceOf call failed (reverted / no data). Fail closed.
+    OnchainBalanceReadFailed = 62,
 }
 impl RejectionReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -398,6 +400,7 @@ impl RejectionReason {
             Self::ReportedNonceMismatch => "REPORTED_NONCE_MISMATCH",
             Self::SettlementStateChanged => "SETTLEMENT_STATE_CHANGED",
             Self::LedgerUnavailable => "LEDGER_UNAVAILABLE",
+            Self::OnchainBalanceReadFailed => "ONCHAIN_BALANCE_READ_FAILED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -444,6 +447,7 @@ impl RejectionReason {
             "REPORTED_NONCE_MISMATCH" => Some(Self::ReportedNonceMismatch),
             "SETTLEMENT_STATE_CHANGED" => Some(Self::SettlementStateChanged),
             "LEDGER_UNAVAILABLE" => Some(Self::LedgerUnavailable),
+            "ONCHAIN_BALANCE_READ_FAILED" => Some(Self::OnchainBalanceReadFailed),
             _ => None,
         }
     }
@@ -462,6 +466,8 @@ pub enum SettlementStatus {
     Rejected = 4,
     /// some parts confirmed on chain, others not sent (tx hash on the payment)
     Partial = 5,
+    /// tx mined, receipt status = failure; hash kept, nothing moved
+    Reverted = 6,
 }
 impl SettlementStatus {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -476,6 +482,7 @@ impl SettlementStatus {
             Self::Confirmed => "SETTLEMENT_STATUS_CONFIRMED",
             Self::Rejected => "SETTLEMENT_STATUS_REJECTED",
             Self::Partial => "SETTLEMENT_STATUS_PARTIAL",
+            Self::Reverted => "SETTLEMENT_STATUS_REVERTED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -487,6 +494,7 @@ impl SettlementStatus {
             "SETTLEMENT_STATUS_CONFIRMED" => Some(Self::Confirmed),
             "SETTLEMENT_STATUS_REJECTED" => Some(Self::Rejected),
             "SETTLEMENT_STATUS_PARTIAL" => Some(Self::Partial),
+            "SETTLEMENT_STATUS_REVERTED" => Some(Self::Reverted),
             _ => None,
         }
     }

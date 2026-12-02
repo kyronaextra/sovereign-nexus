@@ -25,12 +25,19 @@ rpc_timeout_ms = 5000
 settlement_enabled = false
 
 # Names of env vars (the values live in .env / Render settings, never here).
-# rpc_url_envs is a LIST of endpoints; quorum is how many must agree for every read.
+# rpc_url_envs is a LIST of endpoints; quorum is how many must agree for every read, and must be a
+# strict majority (e.g. 1 of 1, 2 of 3, 3 of 5). Signed txs are broadcast to every endpoint.
 rpc_url_envs    = ["ARB_SEPOLIA_RPC_URL"]
 quorum          = 1
 signer_key_env  = "JANUS_SIGNER_PRIVATE_KEY"
 
 receipt_timeout_secs = 60
+
+# Gas caps (round 2). The transfer is signed once and broadcast to every rpc_url_envs endpoint;
+# if a node quotes a gas price above max_fee_per_gas_wei, or an estimate above max_gas_limit,
+# nothing is signed. Arbitrum gas limits include the L1 data component, hence the high limit.
+max_fee_per_gas_wei = 2000000000
+max_gas_limit = 3000000
 
 # Two-part Quality Floor, re-checked by JANUS (must match HERMES quality_floor.first_part_bps).
 # Part 1 = max(1, total * first_part_bps / 10000); part 2 = the rest, only after part 1 CONFIRMED.

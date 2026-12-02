@@ -68,7 +68,6 @@ class Case:
             "token_balances": {f"0x{USDC}:0x{self.payer}": "5000000"},
             "eth_wei": {"0x" + self.payer: str(10**15)},
             "nonces": {"0x" + self.payer: 7},
-            "receipts": {},
         }
 
     def proposal(self, nonce: int = 1, amount: int = 80_000) -> pb.SettlementProposal:
@@ -109,9 +108,9 @@ def amount_over_per_tx(c):
     c.decree.max_price_units = 5_000_000
     c.p.amount_units = c.p.total_amount_units = 2_000_000
 def recipient_swapped(c):
-    c.decree.merchant_address = b20(OTHER)
+    c.decree.merchant_address = b20(OTHER)  # JANA pinned the seller; IMPER pays someone else
 def recipient_is_payer(c): c.p.merchant_address = b20(c.payer)
-def recipient_is_contract(c): c.p.merchant_address = b20(USDC)
+def recipient_is_contract(c): c.p.merchant_address = b20(USDC)  # a contract on mock AND real chain
 def token_lookalike(c): c.p.token_address = b20(LOOKALIKE)
 def token_not_circle_in_decree(c): c.decree.token_address = b20(LOOKALIKE)
 def chain_swapped(c): c.p.chain_id = 42161
@@ -121,24 +120,19 @@ def unregistered_decree(c): c.p.decree_id = bytes([0xEE]) * 16
 def replayed_nonce(c):
     c.proposals.append(c.proposal(nonce=1, amount=10_000)); c.raw.append(None)
 def deadline_past(c): c.p.deadline_unix = c.now - 5
-def token_no_code(c): c.chain["contracts"] = {}
+def token_no_code(c):
+    c.chain["contracts"] = {}
 def decimals_18(c): c.chain["decimals"]["0x" + USDC] = 18
 def rpc_down(c): c.chain["rpc_down"] = True
-def split_skip_first_part(c):
+# two-part split (round 1, fix C): IMPER lies about the 10% first part
+def split_skip_first_part(c):  # whole price sent as "part 1 of 2"
     c.p.total_parts = 2; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
-def split_part2_without_part1(c):
+def split_part2_without_part1(c):  # jump straight to part 2 of 2
     c.p.total_parts = 2; c.p.part = 2; c.p.amount_units = 72_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
-def split_wrong_first_part(c):
+def split_wrong_first_part(c):  # 50% "first part" instead of 10%
     c.p.total_parts = 2; c.p.amount_units = 40_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
-def split_total_lie(c):
+def split_total_lie(c):  # single part whose declared total is bigger than what it pays
     c.p.total_amount_units = 800_000
-# part 2 that follows a confirmed part 1 (requires --assume-part1-confirmed on the harness)
-def split_part2_after_confirmed_part1(c):
-    c.p.total_parts = 2; c.p.part = 2; c.p.amount_units = 72_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
-# reconciler / revert path (harness only: submits both parts, second is expected to be part 2 of a
-# 10% split and would only pass if part 1 is confirmed)
-def split_part1_confirmed_flow(c):
-    c.p.total_parts = 2; c.p.amount_units = 8_000; c.p.proof.type = pb.PROOF_TYPE_TWO_PART
 
 
 # ------------------------------------------------------------------ mush injection

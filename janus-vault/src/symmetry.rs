@@ -172,14 +172,15 @@ pub fn plan_two_parts(total: u64, bps: u64) -> Option<(u64, u64)> {
 ///
 /// * single part: `total_amount_units == amount_units`, the decree has no earlier part on record,
 ///   and (when `require_two_part`) only an amount too small to split (< 2 units) may go in one part.
-/// * part 1 of 2: `amount == first(total)`, and no part of this decree is on record yet.
+/// * part 1 of 2: `amount == first(total)`, and no LIVE part of this decree is on record yet
+///   (a REVERTED attempt moved nothing, so it does not block a retry with a fresh proposal).
 /// * part 2 of 2: `amount == second(total)`, part 1 is on record as CONFIRMED (not just reserved or
 ///   submitted) with the same total and `amount == first(total)`, and part 2 is not on record yet.
 fn part_split_valid(p: &ParsedProposal, cfg: &JanusConfig, view: &LedgerView) -> bool {
     match (p.total_parts, p.part) {
         (1, 1) => {
             p.total_amount_units == p.amount_units
-                && view.parts.is_empty()
+                && !view.has_live_parts()
                 && (!cfg.require_two_part || p.amount_units < 2)
         }
         (2, part) => {
@@ -187,7 +188,7 @@ fn part_split_valid(p: &ParsedProposal, cfg: &JanusConfig, view: &LedgerView) ->
                 return false;
             };
             match part {
-                1 => p.amount_units == first && view.parts.is_empty(),
+                1 => p.amount_units == first && !view.has_live_parts(),
                 2 => {
                     let part1_confirmed = view.part(1).is_some_and(|r| {
                         r.status == PartStatus::Confirmed
@@ -445,7 +446,7 @@ mod split_tests {
     #[test]
     fn plan_matches_imper_plan_parts() {
         assert_eq!(plan_two_parts(80_000, 1000), Some((8_000, 72_000)));
-        assert_eq!(plan_two_parts(5, 1000), Some((1, 4)));
+        assert_eq!(plan_two_parts(5, 1000), Some((1, 4))); // floor(0.5) = 0 -> clamped to 1, like IMPER
         assert_eq!(plan_two_parts(1, 1000), None);
         assert_eq!(plan_two_parts(100, 0), None);
     }
@@ -471,7 +472,9 @@ mod split_tests {
         assert!(part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &v));
         assert!(!part_split_valid(&prop(8_001, 1, 2, 80_000), &cfg(true), &v));
         assert!(!part_split_valid(&prop(4_000, 1, 2, 80_000), &cfg(true), &v));
+        // skipping the 10% part: full amount sent as "part 1 of 2"
         assert!(!part_split_valid(&prop(80_000, 1, 2, 80_000), &cfg(true), &v));
+        // a second part 1 for the same decree is refused
         assert!(!part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Confirmed)));
     }
 
@@ -479,17 +482,39 @@ mod split_tests {
     fn part_two_needs_confirmed_part_one_and_exact_remainder() {
         let ok = with_part1(80_000, 8_000, PartStatus::Confirmed);
         assert!(part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &ok));
+        // no part 1 on record: the "full amount as part 2" attack
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
         assert!(!part_split_valid(&prop(80_000, 2, 2, 80_000), &cfg(true), &LedgerView::default()));
+        // part 1 only reserved or submitted, not confirmed
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Reserved)));
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Submitted)));
+        // part 1 reverted: nothing moved, part 2 must not unlock
+        assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &with_part1(80_000, 8_000, PartStatus::Reverted)));
+        // off-by-one remainder
         assert!(!part_split_valid(&prop(71_999, 2, 2, 80_000), &cfg(true), &ok));
+        // total changed between parts (inflating part 2)
         assert!(!part_split_valid(&prop(90_000, 2, 2, 100_000), &cfg(true), &ok));
+        // part 2 already on record
         let mut twice = ok.clone();
         twice.parts.push(PartRecord {
             part: 2, total_parts: 2, amount_units: 72_000, total_amount_units: 80_000, status: PartStatus::Reserved,
             tx_hash: String::new(), reserved_unix: 0,
         });
         assert!(!part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &twice));
+        // ...but a REVERTED part 2 may be retried (same exact amount)
+        let mut reverted2 = ok.clone();
+        reverted2.parts.push(PartRecord {
+            part: 2, total_parts: 2, amount_units: 72_000, total_amount_units: 80_000, status: PartStatus::Reverted,
+            tx_hash: "0xrev".into(), reserved_unix: 0,
+        });
+        assert!(part_split_valid(&prop(72_000, 2, 2, 80_000), &cfg(true), &reverted2));
+        assert!(!part_split_valid(&prop(72_001, 2, 2, 80_000), &cfg(true), &reverted2));
+    }
+
+    #[test]
+    fn reverted_part_one_does_not_block_a_retry() {
+        let rev = with_part1(80_000, 8_000, PartStatus::Reverted);
+        assert!(part_split_valid(&prop(8_000, 1, 2, 80_000), &cfg(true), &rev));
+        assert!(!part_split_valid(&prop(80_000, 1, 2, 80_000), &cfg(true), &rev), "retry must still be the exact first part");
     }
 }
