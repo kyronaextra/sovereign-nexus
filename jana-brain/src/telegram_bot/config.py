@@ -24,7 +24,7 @@ DEFAULT_ENV_FILES = (DEFAULT_ENV_FILE, BOT_ENV_FILE)
 # The ONLY keys ever taken from the env file. Never add a private key here.
 ENV_FILE_KEYS = frozenset({
     "TELEGRAM_BOT_TOKEN", "JANA_OWNER_TELEGRAM_ID", "ARB_SEPOLIA_RPC_URL", "JANA_PAYER_ADDRESS",
-    "JANUS_SETTLEMENT_ENABLED", "VENICE_API_KEY",
+    "JANUS_SETTLEMENT_ENABLED", "VENICE_API_KEY", "JANA_FEE_ADDRESS", "JANA_FEE_BPS",
 })
 FORBIDDEN_KEYS = frozenset({"JANUS_SIGNER_PRIVATE_KEY"})
 
@@ -137,6 +137,8 @@ class BotConfig:
     pending_ttl_secs: int = 120
     settlement_env: str = ""            # the bot's view of JANUS_SETTLEMENT_ENABLED ("", "true", "false")
     app_url: str = ""                   # https URL of the STATIC Mini App page (no backend); see docs
+    fee_address: str = ""               # PUBLIC address that receives the 5% platform fee on seller requests
+    fee_bps: int = 500                  # 5% = 500 / 10000
 
     @property
     def settlement_hint(self) -> str:
@@ -177,7 +179,7 @@ def load_config(environ: Mapping[str, str] | None = None, env_file: str | None =
     for k, v in environ.items():
         if k in FORBIDDEN_KEYS:
             continue
-        if k in ENV_FILE_KEYS or k.startswith(("JANA_BOT_", "JANA_PAYER", "JANUS_ADDR", "IMPER_ADDR", "JANUS_CONFIG", "JANUS_DB_PATH")):
+        if k in ENV_FILE_KEYS or k.startswith(("JANA_BOT_", "JANA_PAYER", "JANA_FEE", "JANUS_ADDR", "IMPER_ADDR", "JANUS_CONFIG", "JANUS_DB_PATH")):
             if v != "":
                 merged[k] = v
     owner = merged.get("JANA_OWNER_TELEGRAM_ID", "").strip()
@@ -190,6 +192,16 @@ def load_config(environ: Mapping[str, str] | None = None, env_file: str | None =
     daily = _dec(merged, "JANA_BOT_MAX_DAILY", "1000")
     if per_tx > daily:
         raise ConfigError("JANA_BOT_MAX_PER_TX must be <= JANA_BOT_MAX_DAILY")
+    fee_addr = merged.get("JANA_FEE_ADDRESS", "").strip() or payer
+    if fee_addr and not _ADDR.match(fee_addr):
+        raise ConfigError("JANA_FEE_ADDRESS must be a 0x address (public address only, never a key)")
+    fee_bps_raw = merged.get("JANA_FEE_BPS", "500") or "500"
+    try:
+        fee_bps = int(fee_bps_raw)
+    except ValueError:
+        raise ConfigError("JANA_FEE_BPS must be an integer in 0..9999") from None
+    if fee_bps < 0 or fee_bps >= 10000:
+        raise ConfigError("JANA_FEE_BPS must be in 0..9999 (500 = 5%)")
     state_dir = merged.get("JANA_BOT_STATE_DIR", "") or str(Path.home() / "jana-telegram-data")
     return BotConfig(
         token=merged.get("TELEGRAM_BOT_TOKEN", "").strip(),
@@ -212,4 +224,6 @@ def load_config(environ: Mapping[str, str] | None = None, env_file: str | None =
         pending_ttl_secs=int(merged.get("JANA_BOT_CONFIRM_TTL_SECS", "120")),
         settlement_env=merged.get("JANUS_SETTLEMENT_ENABLED", ""),
         app_url=_app_url(merged, state_dir),
+        fee_address=fee_addr.lower() if fee_addr else "",
+        fee_bps=fee_bps,
     )

@@ -89,7 +89,36 @@ your Confirm, quoting `payTo` = your destination. JANUS verifies (symmetry + its
 Settlement in this repo is a payer-signed ERC-20 `transfer`; the EIP-3009 `transferWithAuthorization` helper exists in
 `janus-vault/src/eip3009.rs` but is not on the settlement path, so the bot does not use it.
 
+## 4a. Roles (owner, sellers, payers)
+
+Three roles. Unknown users never see other people's requests, the owner's balance, or settings.
+
+| Role | Who | What they can do |
+|---|---|---|
+| **Owner** | `JANA_OWNER_TELEGRAM_ID` | Everything: /send (with Confirm), /balance, /receive, /payments, /status, /app, Venice chat, and seller admin (`/addseller`, `/removeseller`, `/sellers`). |
+| **Authorized seller** | Allowlist in `telegram-data/jana-bot.sqlite` (never in git). The owner adds someone who has already sent `/start` with `/addseller <telegram id or @username>`. | `/setwallet <0xaddr>` (EIP-55 checksum, Arbitrum Sepolia), `/receive`, `/payments` (their requests only), `/status` (no owner wallet), `/help`. **Never** `/send`, `/balance`, settings, the Mini App, or Venice chat (chat stays owner-only). |
+| **Payer** | Anyone else | Only pay: `/pay <request id>` or the deep link `https://t.me/JANAX402_bot?start=pay_<requestid>`. That shows that one request's amount, pay-to addresses, QR(s) and status. Everything else gets a polite refusal. Request ids are 32 hex characters (128 bits), unguessable; a wrong id always looks the same. |
+
+### Seller payouts (non-custodial 95/5)
+
+The bot **never holds, pools or withdraws** seller funds. There is no seller balance and no withdrawal command.
+
+A seller's `/receive <amount>` asks the payer to make **two** x402JANA transfers on Arbitrum Sepolia:
+
+* **95%** to the seller's own wallet (`/setwallet`)
+* **5%** platform fee to `JANA_FEE_ADDRESS` (default: the owner's payee `JANA_PAYER_ADDRESS`). `JANA_FEE_BPS` defaults to `500` (= 5%).
+
+Split math uses exact integers in 6-decimal base units (never floats, never trimmed):
+
+    seller_units = amount_units * (10000 - fee_bps) // 10000
+    fee_units    = amount_units - seller_units
+
+Any remainder of the division goes to the **fee** side. Amounts that would leave either leg at 0 are refused (at 500 bps the minimum is 2 base units = 0.000002 x402JANA, which splits 1 + 1).
+
+The request is `received` only when **both** transfers have a real tx at 3 confirmations. If only one leg is confirmed it stays **partial** and shows the Lumina glyph `⚬`. When both have arrived the display glyph is `⚭`. Owner-created `/receive` is not split: 100% goes to the owner payee.
+
 ## 5. The Mini App (serverless)
+
 
 `jana-brain/telegram_app/` is a **pure static page** (HTML + JS + CSS, no backend, no API, no network calls: its CSP is
 `connect-src 'none'`). Tabs: Balance, Receive (QR), Payments (ledger + glyph traces), Send.

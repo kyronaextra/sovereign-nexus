@@ -119,6 +119,14 @@ def make_handler(registry: PayeeRegistry, receive_check: Callable[[str, str], tu
                 if req is None:
                     return self._json(404, {"error": "unknown request"})
                 if not pay_hdr:
+                    fee_units = int(req["fee_units"] or 0) if req.get("fee_units") is not None else 0
+                    if fee_units and req.get("fee_to"):
+                        seller_units = int(req["seller_units"] or (req["amount_units"] - fee_units))
+                        body = {"x402Version": 1, "accepts": [
+                            payment_required(seller_units, req["pay_to"], req["token"], path, req["commitment"], False, "seller payout")["accepts"][0],
+                            payment_required(fee_units, req["fee_to"], req["token"], path, req["commitment"], False, "platform fee")["accepts"][0],
+                        ]}
+                        return self._json(402, body)
                     return self._json(402, payment_required(req["amount_units"], req["pay_to"], req["token"], path, req["commitment"], False, "jana payment request"))
                 p = decode_payment(pay_hdr)
                 if p is None:

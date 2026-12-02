@@ -21,14 +21,18 @@ def _markup(r: Reply):
     if r.buttons:
         return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=data) for label, data in r.buttons]])
     if r.web_app_url:
-        return ReplyKeyboardMarkup([[KeyboardButton("📱 JANA app", web_app=WebAppInfo(url=r.web_app_url))]], resize_keyboard=True, is_persistent=True)
+        return ReplyKeyboardMarkup([[KeyboardButton("Open JANA", web_app=WebAppInfo(url=r.web_app_url))]], resize_keyboard=True, is_persistent=True)
     return None
 
 
 async def _send(message, r: Reply) -> None:
-    if r.photo:
-        await message.reply_photo(io.BytesIO(r.photo), caption="Scan with a wallet (Arbitrum Sepolia, x402JANA)")
-    await message.reply_text(r.text, reply_markup=_markup(r), disable_web_page_preview=True)
+    pics = list(r.photos) if getattr(r, "photos", None) else []
+    if not pics and r.photo:
+        pics = [(r.photo, "Scan with a wallet (Arbitrum Sepolia, x402JANA)")]
+    for i, (png, cap) in enumerate(pics):
+        await message.reply_photo(io.BytesIO(png), caption=cap, reply_markup=_markup(r) if i == len(pics) - 1 and not r.text else None)
+    if r.text:
+        await message.reply_text(r.text, reply_markup=_markup(r), disable_web_page_preview=True)
 
 
 def build_application(token: str, core: BotCore) -> Application:
@@ -39,7 +43,8 @@ def build_application(token: str, core: BotCore) -> Application:
         m, u = update.effective_message, update.effective_user
         if not m or not m.text:
             return
-        r = await core.handle_text(u.id if u else None, m.text, is_private(update))
+        uname = u.username if u else None
+        r = await core.handle_text(u.id if u else None, m.text, is_private(update), uname)
         if r:
             await _send(m, r)
 
@@ -47,14 +52,15 @@ def build_application(token: str, core: BotCore) -> Application:
         m, u = update.effective_message, update.effective_user
         if not m or not m.web_app_data:
             return
-        r = await core.handle_webapp_data(u.id if u else None, m.web_app_data.data, is_private(update))
+        r = await core.handle_webapp_data(u.id if u else None, m.web_app_data.data, is_private(update), u.username if u else None)
         await _send(m, r)
 
     async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         q = update.callback_query
         if not q:
             return
-        r = await core.handle_callback(q.from_user.id if q.from_user else None, q.data or "", is_private(update))
+        fu = q.from_user
+        r = await core.handle_callback(fu.id if fu else None, q.data or "", is_private(update), fu.username if fu else None)
         await q.answer()
         try:
             await q.edit_message_reply_markup(reply_markup=None)   # buttons are single-use

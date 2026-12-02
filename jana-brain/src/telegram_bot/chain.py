@@ -79,9 +79,13 @@ class ChainReader:
             "address": token, "fromBlock": hex(max(from_block, 0)), "toBlock": "latest",
             "topics": [TRANSFER_TOPIC, None, _pad(to_addr)],
         }])
+        want = to_addr.lower().removeprefix("0x")
         out = []
         for lg in logs or []:
             try:
+                topics = lg["topics"]
+                if topics[2].lower()[-40:] != want:
+                    continue  # never credit a transfer that was not TO this address
                 out.append(TransferLog(tx_hash=lg["transactionHash"], block=int(lg["blockNumber"], 16),
                                        value=int(lg["data"], 16), from_addr="0x" + lg["topics"][1][-40:]))
             except (KeyError, ValueError, IndexError):
