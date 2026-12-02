@@ -1,0 +1,11 @@
+[package]
+name = "nexus-rust-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Generates shared-proto/generated/rust from nexus.proto + lumina.proto (run via ../generate.sh)"
+
+[dependencies]
+tonic-build = "0.12"
+
+[workspace]

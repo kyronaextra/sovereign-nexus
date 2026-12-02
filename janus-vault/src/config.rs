@@ -1,0 +1,132 @@
+use alloy::primitives::Address;
+use serde::Deserialize;
+use std::path::Path;
+use std::str::FromStr;
+
+use crate::{ARBITRUM_ONE_CHAIN_ID, ARBITRUM_SEPOLIA_CHAIN_ID};
+
+/// JANUS configuration. Loaded from TOML (see `config/janus.toml`), then env overrides.
+/// Secrets are never stored here: only the *names* of the env vars that hold them.
+/// The USDC contract is NOT configurable: it is pinned in `symmetry::canonical_usdc`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct JanusConfig {
+    pub listen_addr: String,
+    /// Chain ids JANUS will sign for. Default: Arbitrum Sepolia only.
+    pub allowed_chain_ids: Vec<u64>,
+    /// Must be explicitly true before Arbitrum One (mainnet) may appear in `allowed_chain_ids`.
+    pub allow_mainnet: bool,
+    /// Merchant addresses JANUS refuses to pay.
+    pub merchant_deny_list: Vec<String>,
+    /// Contract merchants that are allowed anyway (default: none; merchants must be EOAs).
+    pub merchant_contract_allowlist: Vec<String>,
+    /// Per-transaction cap in USDC base units (6 decimals).
+    pub max_per_tx_units: u64,
+    /// Rolling UTC-day cap in USDC base units.
+    pub max_daily_units: u64,
+    /// Minimum ETH (wei) the payer must hold for gas, checked on chain.
+    pub min_gas_wei: u64,
+    /// Per-RPC-call timeout for the on-chain check. Timeout = fail closed.
+    pub rpc_timeout_ms: u64,
+    /// Master switch. When false JANUS verifies but never broadcasts; status stays `not_sent`.
+    pub settlement_enabled: bool,
+    /// Name of the env var holding the RPC URL.
+    pub rpc_url_env: String,
+    /// Name of the env var holding the signer private key (hex). The value is never logged.
+    pub signer_key_env: String,
+    /// Seconds to wait for a receipt before reporting `submitted`.
+    pub receipt_timeout_secs: u64,
+}
+
+impl Default for JanusConfig {
+    fn default() -> Self {
+        Self {
+            listen_addr: "0.0.0.0:50052".into(),
+            allowed_chain_ids: vec![ARBITRUM_SEPOLIA_CHAIN_ID],
+            allow_mainnet: false,
+            merchant_deny_list: vec![],
+            merchant_contract_allowlist: vec![],
+            max_per_tx_units: 1_000_000, // 1 USDC
+            max_daily_units: 5_000_000,  // 5 USDC
+            min_gas_wei: 10_000_000_000_000, // 0.00001 ETH
+            rpc_timeout_ms: 5_000,
+            settlement_enabled: false,
+            rpc_url_env: "ARB_SEPOLIA_RPC_URL".into(),
+            signer_key_env: "JANUS_SIGNER_PRIVATE_KEY".into(),
+            receipt_timeout_secs: 60,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("toml: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+}
+
+impl JanusConfig {
+    pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
+        let c: JanusConfig = toml::from_str(s)?;
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let mut c = match path {
+            Some(p) if p.exists() => toml::from_str(&std::fs::read_to_string(p)?)?,
+            _ => JanusConfig::default(),
+        };
+        if let Ok(v) = std::env::var("JANUS_LISTEN_ADDR") {
+            if !v.is_empty() {
+                c.listen_addr = v;
+            }
+        }
+        if let Ok(v) = std::env::var("JANUS_SETTLEMENT_ENABLED") {
+            c.settlement_enabled = v.eq_ignore_ascii_case("true") || v == "1";
+        }
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn deny_list(&self) -> Vec<Address> {
+        self.merchant_deny_list.iter().filter_map(|a| Address::from_str(a.trim()).ok()).collect()
+    }
+
+    pub fn contract_allowlist(&self) -> Vec<Address> {
+        self.merchant_contract_allowlist.iter().filter_map(|a| Address::from_str(a.trim()).ok()).collect()
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.allowed_chain_ids.is_empty() {
+            return Err(ConfigError::Invalid("allowed_chain_ids is empty".into()));
+        }
+        for id in &self.allowed_chain_ids {
+            match *id {
+                ARBITRUM_SEPOLIA_CHAIN_ID => {}
+                ARBITRUM_ONE_CHAIN_ID if self.allow_mainnet => {}
+                ARBITRUM_ONE_CHAIN_ID => {
+                    return Err(ConfigError::Invalid("Arbitrum One (42161) requires allow_mainnet = true".into()))
+                }
+                other => {
+                    return Err(ConfigError::Invalid(format!("chain {other} is not Arbitrum; only Arbitrum is supported")))
+                }
+            }
+        }
+        for a in self.merchant_deny_list.iter().chain(self.merchant_contract_allowlist.iter()) {
+            if Address::from_str(a.trim()).is_err() {
+                return Err(ConfigError::Invalid(format!("bad address in config: {a}")));
+            }
+        }
+        if self.max_per_tx_units == 0 || self.max_daily_units < self.max_per_tx_units {
+            return Err(ConfigError::Invalid("need 0 < max_per_tx_units <= max_daily_units".into()));
+        }
+        if self.rpc_timeout_ms == 0 {
+            return Err(ConfigError::Invalid("rpc_timeout_ms must be > 0".into()));
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,31 @@
+# JANUS vault configuration (testnet defaults). No secrets in this file.
+listen_addr = "0.0.0.0:50052"
+
+# Arbitrum Sepolia only. Mainnet (42161) is refused unless allow_mainnet = true.
+allowed_chain_ids = [421614]
+allow_mainnet = false
+
+# The USDC contract is NOT configurable. JANUS pins Circle's Arbitrum Sepolia USDC
+# 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d in src/symmetry.rs and re-checks it on chain.
+
+merchant_deny_list = []
+# Merchants must be plain addresses (EOAs). List contract merchants here only if you trust them.
+merchant_contract_allowlist = []
+
+# USDC base units (6 decimals): 1_000_000 = 1 USDC
+max_per_tx_units = 1000000
+max_daily_units  = 5000000
+
+# Payer must hold at least this much ETH (wei) for gas, read on chain. 10^13 wei = 0.00001 ETH.
+min_gas_wei = 10000000000000
+# Per-call RPC timeout for the on-chain check. Timeout or error = reject (fail closed).
+rpc_timeout_ms = 5000
+
+# Master switch. false = verify only, never broadcast (status stays not_sent).
+settlement_enabled = false
+
+# Names of env vars (the values live in .env / Render settings, never here).
+rpc_url_env    = "ARB_SEPOLIA_RPC_URL"
+signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+
+receipt_timeout_secs = 60
