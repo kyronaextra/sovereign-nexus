@@ -1061,6 +1061,7 @@ type Receipt struct {
 	SellerId      string                 `protobuf:"bytes,9,opt,name=seller_id,json=sellerId,proto3" json:"seller_id,omitempty"`
 	Message       string                 `protobuf:"bytes,10,opt,name=message,proto3" json:"message,omitempty"` // human-readable, output only
 	ChainId       uint64                 `protobuf:"varint,11,opt,name=chain_id,json=chainId,proto3" json:"chain_id,omitempty"`
+	GlyphTrace    string                 `protobuf:"bytes,12,opt,name=glyph_trace,json=glyphTrace,proto3" json:"glyph_trace,omitempty"` // Lumina glyph trace of this receipt (see lumina.proto, docs/LUMINA.md); display only
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1170,6 +1171,13 @@ func (x *Receipt) GetChainId() uint64 {
 		return x.ChainId
 	}
 	return 0
+}
+
+func (x *Receipt) GetGlyphTrace() string {
+	if x != nil {
+		return x.GlyphTrace
+	}
+	return ""
 }
 
 type RegisterDecreeResponse struct {
@@ -1286,7 +1294,7 @@ const file_nexus_proto_rawDesc = "" +
 	"\x04part\x18\x01 \x01(\rR\x04part\x12!\n" +
 	"\famount_units\x18\x02 \x01(\x04R\vamountUnits\x12\x17\n" +
 	"\atx_hash\x18\x03 \x01(\tR\x06txHash\x122\n" +
-	"\x06status\x18\x04 \x01(\x0e2\x1a.nexus.v1.SettlementStatusR\x06status\"\x94\x03\n" +
+	"\x06status\x18\x04 \x01(\x0e2\x1a.nexus.v1.SettlementStatusR\x06status\"\xb5\x03\n" +
 	"\aReceipt\x12\x1b\n" +
 	"\tdecree_id\x18\x01 \x01(\fR\bdecreeId\x122\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1a.nexus.v1.SettlementStatusR\x06status\x121\n" +
@@ -1299,7 +1307,9 @@ const file_nexus_proto_rawDesc = "" +
 	"\tseller_id\x18\t \x01(\tR\bsellerId\x12\x18\n" +
 	"\amessage\x18\n" +
 	" \x01(\tR\amessage\x12\x19\n" +
-	"\bchain_id\x18\v \x01(\x04R\achainId\"\x81\x01\n" +
+	"\bchain_id\x18\v \x01(\x04R\achainId\x12\x1f\n" +
+	"\vglyph_trace\x18\f \x01(\tR\n" +
+	"glyphTrace\"\x81\x01\n" +
 	"\x16RegisterDecreeResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x121\n" +
 	"\x06reason\x18\x02 \x01(\x0e2\x19.nexus.v1.RejectionReasonR\x06reason\x12\x18\n" +

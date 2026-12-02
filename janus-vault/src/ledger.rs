@@ -157,6 +157,8 @@ pub struct ReportRow {
     /// Created before round 2/3: no payer / pinned nonce / raw tx, so the reconciler can never
     /// prove it dead or re-broadcast it. Needs an operator.
     pub legacy: bool,
+    /// Lumina glyph trace of this open part (display only, derived from the row; nothing is stored).
+    pub glyph_trace: String,
 }
 
 /// One unit of work for the ledger thread. The closure carries its own reply channel, so any
@@ -646,10 +648,12 @@ impl Ledger {
         let rows = st.query_map([], |r| {
             let (payer, tx_nonce, raw): (String, i64, String) = (r.get(5)?, r.get(6)?, r.get(9)?);
             let status: String = r.get(2)?;
+            let legacy = payer.is_empty() || tx_nonce < 0 || (status == "submitted" && raw.is_empty());
             Ok(ReportRow {
                 intent: r.get(0)?,
                 part: r.get(1)?,
-                legacy: payer.is_empty() || tx_nonce < 0 || (status == "submitted" && raw.is_empty()),
+                glyph_trace: crate::lumina::Trace::from_open_part(&status, legacy).render(),
+                legacy,
                 status,
                 amount_units: r.get(3)?,
                 tx_hash: r.get(4)?,

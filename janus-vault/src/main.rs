@@ -26,6 +26,7 @@ use janus_vault::chain::{AlloyChainReader, ChainReader, MockChain, QuorumChainRe
 use janus_vault::config::JanusConfig;
 use janus_vault::grpc;
 use janus_vault::ledger::Ledger;
+use janus_vault::lumina;
 use janus_vault::pb::{Receipt, RejectionReason, SettlementStatus};
 use janus_vault::settlement::{AlloySettler, DisabledSettler, Settler};
 use janus_vault::symmetry::USDC_ARBITRUM_SEPOLIA;
@@ -52,7 +53,13 @@ fn reason_name(v: i32) -> &'static str {
 
 fn receipt_json(r: &Receipt) -> serde_json::Value {
     let sym = r.symmetry.clone().unwrap_or_default();
+    let glyphs = lumina::Trace::from_receipt(r);
     json!({
+        // Lumina glyph trace (display only): compact, Kyleigh's arrow form, one star per check, intent glyph.
+        "glyph_trace": r.glyph_trace,
+        "glyph_trace_long": glyphs.render_long(),
+        "glyph_stars": glyphs.stars_line(),
+        "glyph_intent": glyphs.intent_symbol(),
         "status": SettlementStatus::try_from(r.status).map(|s| s.as_str_name()).unwrap_or("UNKNOWN"),
         "reason": reason_name(r.reason),
         "symmetry_ok": sym.ok,
@@ -99,11 +106,20 @@ async fn check(args: &[String]) -> Result<(), BoxErr> {
         let raw = std::fs::read(&p)?;
         receipts.push(receipt_json(&vault.verify_and_settle_bytes(&raw).await));
     }
+    let reg_trace = lumina::Trace::from_registration(&reg).render();
+    // The decree's trace: a refused registration ends the story at S; otherwise its last receipt's
+    // (a two-part decree ends on its second part).
+    let decree_trace = match receipts.last().and_then(|r| r["glyph_trace"].as_str()) {
+        Some(t) if reg.accepted => t.to_string(),
+        _ => reg_trace.clone(),
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "chain": chain.describe(),
-            "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message},
+            "seal": lumina::OWNER_SEAL,
+            "glyph_trace": decree_trace,
+            "register": {"accepted": reg.accepted, "reason": reason_name(reg.reason), "message": reg.message, "glyph_trace": reg_trace},
             "receipts": receipts,
         }))?
     );
@@ -297,7 +313,7 @@ fn ledger_report(args: &[String]) -> Result<(), BoxErr> {
         None => load_cfg(args)?.db_path,
     };
     let rows = Ledger::report_readonly(&db)?;
-    println!("{}", serde_json::to_string_pretty(&json!({ "db": db, "open_parts": rows }))?);
+    println!("{}", serde_json::to_string_pretty(&json!({ "db": db, "seal": lumina::OWNER_SEAL, "open_parts": rows }))?);
     Ok(())
 }
 

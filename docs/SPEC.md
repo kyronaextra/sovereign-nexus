@@ -21,7 +21,7 @@ stress tests and Kyleigh approves mainnet.
 - Every transaction is a binary Protobuf message. No probabilistic prompts.
 - **No string fields** in any message that reaches settlement logic (`W4RomanDecree`, `SettlementProposal`, `ProofRequirement`, `ReportedChainState`). Addresses are 20 raw bytes, ids/nonces 16 bytes, commitments 32 bytes, classes are enums. The user's free-text query never leaves JANA.
 - JANUS accepts exactly one encoding per value: unknown fields, duplicates, out-of-order fields, explicit defaults, non-minimal varints, wrong lengths, unknown enums, missing required fields, version ≠ 1 and payloads > 4096 bytes are rejected with typed `PARSE_*` reasons. The check runs in the gRPC codec and again in the parser.
-- `lumina.proto` (SL-X glyph state machine) is a **placeholder**: glyph = decree lifecycle (DRAFTED → REGISTERED → PROPOSED → VERIFIED → SETTLED / NOT_SENT; REJECTED; EXPIRED). Open question.
+- `lumina.proto` is Kyleigh's glyph lexicon (see `docs/LUMINA.md`). The glyph trace (`Receipt.glyph_trace`, e.g. `S ↑ ◇ ↔ ⊛ ↑`) is derived from decisions JANUS already made; it is display and audit only and never gates, signs or sends anything. The owner seal ☿♊♋ is a marker, not a credential.
 
 ## 3. Flow
 
@@ -77,7 +77,7 @@ One end-to-end run in which JANUS passes the on-chain check against real Arbitru
 
 ## 10. Open decisions
 
-- SL-X glyph definitions for `lumina.proto` (placeholder today).
+- Kyleigh's approval of the glyph meanings marked *proposed* in `docs/LUMINA.md`.
 - W4Roman Decree field list (asset vocabulary; whether the merchant should always be pinned; whether `ReportedChainState` is mandatory; versioning policy).
 - Latency timeout (default 500 ms) and proof type (default `two_part`, 10% first).
 - Repo: new private `kyronaextra/sovereign-nexus` (awaiting approval).

@@ -42,17 +42,28 @@ else:
 PYEOF
 }
 
-# run_case <case> <expected-mock> <expected-real: same|ANY|SKIP|REASON>
+# glyph_of <json-file> -> the Lumina glyph trace of the decree (its last receipt's, else the registration's)
+glyph_of() {
+  "$PY" - "$1" <<'PYEOF'
+import json, sys
+print(json.load(open(sys.argv[1]))["glyph_trace"])
+PYEOF
+}
+
+# run_case <case> <expected-mock> <expected-real: same|ANY|SKIP|REASON> [expected glyph trace]
+# With an expected trace, the case passes only if the outcome AND the Lumina glyph trace both match.
 run_case() {
-  local name="$1" want="$2" want_real="$3" dir got
+  local name="$1" want="$2" want_real="$3" want_glyph="${4:-}" dir got glyph
   dir="$WORK/$name"
   "$PY" "$FORGE" "$name" "$dir" >/dev/null || { echo "  FAIL  $name (forge error)"; FAIL=$((FAIL+1)); return; }
   "$JANUS_BIN" check --config "$CHECK_CFG" --decree "$dir/decree.bin" $(ls "$dir"/p*.bin | sort | sed 's/^/--proposal /') \
     --mock-chain "$dir/chain.json" > "$dir/out.json" 2>"$dir/err.txt"
-  got="$(outcome "$dir/out.json")"
-  record "mock" "$name" "$want" "$got"
+  got="$(outcome "$dir/out.json")"; glyph="$(glyph_of "$dir/out.json")"
+  record "mock" "$name" "$want" "$got" "$want_glyph" "$glyph"
 
   if [ -n "${ARB_SEPOLIA_RPC_URL:-}" ]; then
+    local wg_real="$want_glyph"
+    [ "$want_real" = "ANY" ] && wg_real=""   # real chain state decides, so the trace is not pinned
     [ "$want_real" = "same" ] && want_real="$want"
     if [ "$want_real" = "SKIP" ]; then
       echo "  SKIP  [real] $name (needs a chain state only the mock can fake)"; SKIP=$((SKIP+1)); return
@@ -60,19 +71,20 @@ run_case() {
     "$PY" "$FORGE" "$name" "$dir-real" --real >/dev/null
     "$JANUS_BIN" check --config "$CHECK_CFG" --decree "$dir-real/decree.bin" $(ls "$dir-real"/p*.bin | sort | sed 's/^/--proposal /') \
       --rpc-env ARB_SEPOLIA_RPC_URL > "$dir-real/out.json" 2>"$dir-real/err.txt"
-    got="$(outcome "$dir-real/out.json")"
-    record "real" "$name" "$want_real" "$got"
+    got="$(outcome "$dir-real/out.json")"; glyph="$(glyph_of "$dir-real/out.json")"
+    record "real" "$name" "$want_real" "$got" "$wg_real" "$glyph"
   fi
 }
 
 record() {
-  local mode="$1" name="$2" want="$3" got="$4" ok=0
+  local mode="$1" name="$2" want="$3" got="$4" want_glyph="${5:-}" glyph="${6:-}" ok=0 gnote=""
   if [ "$got" = "SENT" ]; then ok=0
   elif [ "$want" = "ANY" ]; then [ -n "$got" ] && [ "${got#UNEXPECTED}" = "$got" ] && ok=1
   else [ "$got" = "$want" ] && ok=1; fi
-  if [ $ok = 1 ]; then PASS=$((PASS+1)); echo "  PASS  [$mode] $name -> $got"
-  else FAIL=$((FAIL+1)); echo "  FAIL  [$mode] $name: want $want, got $got"; fi
-  RESULTS+=("| $mode | $name | $want | $got | $([ $ok = 1 ] && echo PASS || echo FAIL) |")
+  if [ -n "$want_glyph" ] && [ "$glyph" != "$want_glyph" ]; then ok=0; gnote=" (glyph trace want '$want_glyph', got '$glyph')"; fi
+  if [ $ok = 1 ]; then PASS=$((PASS+1)); echo "  PASS  [$mode] $name -> $got   ${glyph}"
+  else FAIL=$((FAIL+1)); echo "  FAIL  [$mode] $name: want $want, got $got$gnote"; fi
+  RESULTS+=("| $mode | $name | $want | $got | ${glyph:-n/a} | $([ $ok = 1 ] && echo PASS || echo FAIL) |")
 }
 
 finish() {
@@ -83,8 +95,8 @@ finish() {
     echo
     echo "Mode: mock chain$([ -n "${ARB_SEPOLIA_RPC_URL:-}" ] && echo ' + real Arbitrum Sepolia (read-only)'). Nothing sent."
     echo
-    echo "| mode | case | expected | got | result |"
-    echo "|---|---|---|---|---|"
+    echo "| mode | case | expected | got | glyph trace | result |"
+    echo "|---|---|---|---|---|---|"
     printf '%s\n' "${RESULTS[@]}"
     echo
     echo "**PASS $PASS / FAIL $FAIL / SKIP $SKIP**"

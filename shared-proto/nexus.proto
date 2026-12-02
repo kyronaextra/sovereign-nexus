@@ -201,6 +201,7 @@ message Receipt {
   string seller_id = 9;
   string message = 10;              // human-readable, output only
   uint64 chain_id = 11;
+  string glyph_trace = 12;          // Lumina glyph trace of this receipt (see lumina.proto, docs/LUMINA.md); display only
 }
 
 message RegisterDecreeResponse {

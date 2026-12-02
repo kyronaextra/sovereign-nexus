@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0clumina.proto\x12\tlumina.v1\"\x89\x01\n\x0fGlyphTransition\x12\x11\n\tdecree_id\x18\x01 \x01(\x0c\x12)\n\nfrom_state\x18\x02 \x01(\x0e\x32\x15.lumina.v1.GlyphState\x12\'\n\x08to_state\x18\x03 \x01(\x0e\x32\x15.lumina.v1.GlyphState\x12\x0f\n\x07\x61t_unix\x18\x04 \x01(\x03\"u\n\x0bGlyphLedger\x12\x11\n\tdecree_id\x18\x01 \x01(\x0c\x12&\n\x07\x63urrent\x18\x02 \x01(\x0e\x32\x15.lumina.v1.GlyphState\x12+\n\x07history\x18\x03 \x03(\x0b\x32\x1a.lumina.v1.GlyphTransition*\xf8\x01\n\nGlyphState\x12\x1b\n\x17GLYPH_STATE_UNSPECIFIED\x10\x00\x12\x17\n\x13GLYPH_STATE_DRAFTED\x10\x01\x12\x1a\n\x16GLYPH_STATE_REGISTERED\x10\x02\x12\x18\n\x14GLYPH_STATE_PROPOSED\x10\x03\x12\x18\n\x14GLYPH_STATE_VERIFIED\x10\x04\x12\x17\n\x13GLYPH_STATE_SETTLED\x10\x05\x12\x18\n\x14GLYPH_STATE_NOT_SENT\x10\x06\x12\x18\n\x14GLYPH_STATE_REJECTED\x10\x07\x12\x17\n\x13GLYPH_STATE_EXPIRED\x10\x08\x42TZRgithub.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/luminav1;luminav1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0clumina.proto\x12\tlumina.v1\")\n\tGlyphStar\x12\r\n\x05\x63heck\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x08\"\x95\x01\n\nGlyphTrace\x12\x1e\n\x04path\x18\x01 \x03(\x0e\x32\x10.lumina.v1.Glyph\x12\x0e\n\x06\x61ttack\x18\x02 \x01(\x08\x12 \n\x06intent\x18\x03 \x01(\x0e\x32\x10.lumina.v1.Glyph\x12#\n\x05stars\x18\x04 \x03(\x0b\x32\x14.lumina.v1.GlyphStar\x12\x10\n\x08rendered\x18\x05 \x01(\t*\x8b\x04\n\x05Glyph\x12\x15\n\x11GLYPH_UNSPECIFIED\x10\x00\x12\x10\n\x0cGLYPH_ASCENT\x10\x01\x12\x11\n\rGLYPH_DESCENT\x10\x02\x12\x12\n\x0eGLYPH_SYMMETRY\x10\x03\x12\x15\n\x11GLYPH_SOVEREIGNTY\x10\x04\x12\x0f\n\x0bGLYPH_GHOST\x10\x05\x12\x0f\n\x0bGLYPH_VAULT\x10\x06\x12\x14\n\x10GLYPH_TERMINATED\x10\x07\x12\x12\n\x0eGLYPH_NOT_SENT\x10\x08\x12\x11\n\rGLYPH_EXPIRED\x10\t\x12\x14\n\x10GLYPH_STAR_FALSE\x10\n\x12\x13\n\x0fGLYPH_STAR_TRUE\x10\x0b\x12\x10\n\x0cGLYPH_ATTACK\x10\x0c\x12\x10\n\x0cGLYPH_RETURN\x10\r\x12\x19\n\x15GLYPH_WARNING_DEFENSE\x10\x0e\x12\x14\n\x10GLYPH_OWNER_SEAL\x10\x0f\x12\x11\n\rGLYPH_PARTIAL\x10\x10\x12\x15\n\x11GLYPH_GOOD_INTENT\x10\x11\x12\x17\n\x13GLYPH_NOT_SYMMETRIC\x10\x12\x12\x14\n\x10GLYPH_BAD_INTENT\x10\x13\x12\x15\n\x11GLYPH_REBROADCAST\x10\x14\x12\x10\n\x0cGLYPH_LEDGER\x10\x15\x12\x16\n\x12GLYPH_REORG_WINDOW\x10\x16\x12\x0f\n\x0bGLYPH_TOKEN\x10\x17\x12\x11\n\rGLYPH_WARNING\x10\x18\x42TZRgithub.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/luminav1;luminav1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,10 +32,10 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'lumina_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZRgithub.com/kyronaextra/sovereign-nexus/shared-proto/generated/go/luminav1;luminav1'
-  _globals['_GLYPHSTATE']._serialized_start=287
-  _globals['_GLYPHSTATE']._serialized_end=535
-  _globals['_GLYPHTRANSITION']._serialized_start=28
-  _globals['_GLYPHTRANSITION']._serialized_end=165
-  _globals['_GLYPHLEDGER']._serialized_start=167
-  _globals['_GLYPHLEDGER']._serialized_end=284
+  _globals['_GLYPH']._serialized_start=223
+  _globals['_GLYPH']._serialized_end=746
+  _globals['_GLYPHSTAR']._serialized_start=27
+  _globals['_GLYPHSTAR']._serialized_end=68
+  _globals['_GLYPHTRACE']._serialized_start=71
+  _globals['_GLYPHTRACE']._serialized_end=220
 # @@protoc_insertion_point(module_scope)

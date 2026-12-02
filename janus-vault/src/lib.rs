@@ -61,7 +61,7 @@ pub mod pb {
 }
 
 pub mod lumina_pb {
-    //! Generated from shared-proto/lumina.proto (PLACEHOLDER SL-X glyph state machine).
+    //! Generated from shared-proto/lumina.proto (Kyleigh's glyph lexicon; see docs/LUMINA.md).
     #![allow(clippy::all)]
     include!("../../shared-proto/generated/rust/lumina.v1.rs");
 }

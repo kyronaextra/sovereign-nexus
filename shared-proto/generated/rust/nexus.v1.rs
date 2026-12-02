@@ -155,6 +155,9 @@ pub struct Receipt {
     pub message: ::prost::alloc::string::String,
     #[prost(uint64, tag = "11")]
     pub chain_id: u64,
+    /// Lumina glyph trace of this receipt (see lumina.proto, docs/LUMINA.md); display only
+    #[prost(string, tag = "12")]
+    pub glyph_trace: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RegisterDecreeResponse {

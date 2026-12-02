@@ -137,6 +137,13 @@ impl Vault {
 
     /// Strict parse -> Symmetry Verification (incl. mandatory on-chain check) -> settlement.
     pub async fn verify_and_settle_bytes(&self, raw: &[u8]) -> Receipt {
+        let mut r = self.verify_and_settle_inner(raw).await;
+        // Display only (Lumina): derived from the finished receipt, never read back by any check.
+        r.glyph_trace = crate::lumina::Trace::from_receipt(&r).render();
+        r
+    }
+
+    async fn verify_and_settle_inner(&self, raw: &[u8]) -> Receipt {
         let now = (self.clock)();
         let base = Receipt { status: SettlementStatus::NotSent as i32, ..Default::default() };
         let p = match parser::parse_proposal(raw) {
@@ -322,7 +329,8 @@ impl Vault {
                 Err(ChainError::NotFound(_))
                     if now > part.deadline_unix.saturating_add(grace) && mined.is_some_and(|n| part.tx_nonce >= 0 && n > part.tx_nonce as u64) =>
                 {
-                    tracing::warn!(decree = %part.intent, part = part.part, %hash, "reconciler: tx provably dropped (nonce consumed elsewhere); releasing");
+                    let glyph = crate::lumina::Trace::from_event(crate::lumina::Event::Released).render();
+                    tracing::warn!(decree = %part.intent, part = part.part, %hash, %glyph, "reconciler: tx provably dropped (nonce consumed elsewhere); releasing");
                     let st = self.state.lock().await;
                     if let Err(e) = st.ledger.release(part.intent.clone(), part.part, part.amount_units, part.reserved_unix).await {
                         tracing::warn!("reconciler: release: {e}");
@@ -336,7 +344,8 @@ impl Vault {
                     let providers = self.chain.send_providers();
                     let t = std::time::Duration::from_millis(self.cfg.rpc_timeout_ms);
                     let accepted = crate::settlement::rebroadcast(&providers, &part.raw_tx, t).await;
-                    tracing::info!(decree = %part.intent, part = part.part, %hash, accepted, endpoints = providers.len(), "reconciler: re-broadcast stored tx");
+                    let glyph = crate::lumina::Trace::from_event(crate::lumina::Event::Rebroadcast).render();
+                    tracing::info!(decree = %part.intent, part = part.part, %hash, accepted, endpoints = providers.len(), %glyph, "reconciler: re-broadcast stored tx");
                     if let Err(e) = self.state.lock().await.ledger.mark_rebroadcast(part.intent.clone(), part.part, now).await {
                         tracing::warn!("reconciler: mark_rebroadcast: {e}");
                     }
@@ -370,7 +379,8 @@ impl Vault {
                 Err(_) => true,
             };
             if !still {
-                tracing::warn!(decree = %part.intent, part = part.part, hash = %part.tx_hash, "reconciler: reorg; confirmed part back to submitted");
+                let glyph = crate::lumina::Trace::from_event(crate::lumina::Event::ReorgReset).render();
+                tracing::warn!(decree = %part.intent, part = part.part, hash = %part.tx_hash, %glyph, "reconciler: reorg; confirmed part back to submitted");
                 if self.state.lock().await.ledger.reset_to_submitted(part.intent.clone(), part.part).await.is_ok() {
                     touched += 1;
                 }

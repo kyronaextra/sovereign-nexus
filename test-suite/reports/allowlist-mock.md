@@ -1,22 +1,22 @@
-# allowlist — 2026-12-02 05:15 PST
+# allowlist — 2026-12-02 05:47 PST
 
 Mode: mock chain. Nothing sent.
 
-| mode | case | expected | got | result |
-|---|---|---|---|---|
-| mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | PASS |
-| mock | x402_on_default_config | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | PASS |
-| mock | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | PASS |
-| mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | PASS |
-| mock | x402_allowlisted | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | PASS |
-| mock | x402_unknown_still_refused | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | PASS |
-| mock | x402_proposal_swapped_to_usdc | TOKEN_MISMATCH | TOKEN_MISMATCH | PASS |
-| mock | x402_proposal_swapped_to_unknown | TOKEN_MISMATCH | TOKEN_MISMATCH | PASS |
-| mock | x402_wrong_chain | CHAIN_NOT_ALLOWED | CHAIN_NOT_ALLOWED | PASS |
-| mock | x402_no_code | ONCHAIN_TOKEN_NO_CODE | ONCHAIN_TOKEN_NO_CODE | PASS |
-| mock | x402_decimals_18 | ONCHAIN_DECIMALS_MISMATCH | ONCHAIN_DECIMALS_MISMATCH | PASS |
-| mock | x402_insufficient | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | PASS |
-| mock | x402_usdc_rich_but_no_x402 | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | PASS |
-| mock | x402_ghost_balance | GHOST_BALANCE | GHOST_BALANCE | PASS |
+| mode | case | expected | got | glyph trace | result |
+|---|---|---|---|---|---|
+| mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | x402_on_default_config | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | unknown_token_decree | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | control_honest | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | x402_allowlisted | VERIFIED_NOT_SENT | VERIFIED_NOT_SENT | S ↑ ◇ ↔ ⊛ ∅ | PASS |
+| mock | x402_unknown_still_refused | TOKEN_NOT_ALLOWLISTED | TOKEN_NOT_ALLOWLISTED | S ↓ × | PASS |
+| mock | x402_proposal_swapped_to_usdc | TOKEN_MISMATCH | TOKEN_MISMATCH | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
+| mock | x402_proposal_swapped_to_unknown | TOKEN_MISMATCH | TOKEN_MISMATCH | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
+| mock | x402_wrong_chain | CHAIN_NOT_ALLOWED | CHAIN_NOT_ALLOWED | S ↓ × | PASS |
+| mock | x402_no_code | ONCHAIN_TOKEN_NO_CODE | ONCHAIN_TOKEN_NO_CODE | S ↑ ◇ ↓↔ × | PASS |
+| mock | x402_decimals_18 | ONCHAIN_DECIMALS_MISMATCH | ONCHAIN_DECIMALS_MISMATCH | S ↑ ◇ ↓↔ × | PASS |
+| mock | x402_insufficient | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | S ↑ ◇ ↓↔ × | PASS |
+| mock | x402_usdc_rich_but_no_x402 | ONCHAIN_INSUFFICIENT_TOKEN | ONCHAIN_INSUFFICIENT_TOKEN | S ↑ ◇ ↓↔ × | PASS |
+| mock | x402_ghost_balance | GHOST_BALANCE | GHOST_BALANCE | S ↑ ◇ ↓↔ × ❽ ⚠☠ | PASS |
 
 **PASS 14 / FAIL 0 / SKIP 0**

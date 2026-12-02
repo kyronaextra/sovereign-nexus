@@ -148,6 +148,7 @@ def summary(r: pb.Receipt) -> dict:
         "message": r.message, "symmetry_ok": r.symmetry.ok if r.HasField("symmetry") else None,
         "onchain_checked": r.symmetry.onchain_checked if r.HasField("symmetry") else None,
         "data_bytes": len(r.data),
+        "glyph_trace": r.glyph_trace or None,  # Lumina trace from JANUS (display only), e.g. "S ↑ ◇ ↔ ⊛ ↑"
     }
 
 

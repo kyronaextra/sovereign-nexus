@@ -26,7 +26,7 @@ sovereign-nexus/
 ├── .gitignore  README.md  docker-compose.yml  .env.example
 ├── shared-proto/            # Module 4 — single source of truth for the binary molds
 │   ├── nexus.proto          #   W4Roman Decree messages (no free-text fields reach settlement)
-│   ├── lumina.proto         #   SL-X glyph state machine — PLACEHOLDER (open question)
+│   ├── lumina.proto         #   Lumina glyph lexicon (Kyleigh's): see docs/LUMINA.md
 │   ├── generated/{python,go,rust}/   # compiled stubs (committed)
 │   ├── generate.sh          #   regenerates all three languages
 │   └── tools/rust-gen/      #   tiny tonic-build runner used by generate.sh
@@ -177,10 +177,10 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 - zk-STARKs, zkVM proof of JANUS, zkTLS: not started (`docs/ZK-ROADMAP.md`).
 - JANUS reloads persisted decrees on startup (round 3); the spend ledger is durable SQLite.
 - `AlloySettler` (the code that would sign and send) has never run against a real chain (only against local fake JSON-RPC endpoints). The first real run is the supervised testnet send in `docs/OPERATIONS.md`.
-- `lumina.proto` SL-X glyph state machine is a placeholder.
+- Lumina (`lumina.proto`, `docs/LUMINA.md`) is Kyleigh's real glyph lexicon; JANUS emits a display-only glyph trace per decree (e.g. `S ↑ ◇ ↔ ⊛ ↑`). Glyphs beyond her own are marked *proposed* until she approves them.
 
 ## Open questions
 
-1. **SL-X glyphs / lumina.proto**: what the glyphs are, their states and transitions. The placeholder assumes glyph = decree lifecycle state.
+1. **Lumina glyphs**: Kyleigh to confirm the proposed meanings in `docs/LUMINA.md` (the Void `∅ ⊘`, the ⚬ ⚭ ⚮ ⚯ assignment, and the Nexus-behaviour glyphs `⟳ ⛁ ☾ ₿ ⚠`).
 2. **W4Roman Decree fields**: confirm the field list in `nexus.proto` (asset vocabulary, whether JANA should always pin the merchant, decree expiry, whether `ReportedChainState` should be mandatory, versioning).
 3. Proof type default (`two_part` 10%) and the 500 ms handshake timeout (carried over from v0.3).

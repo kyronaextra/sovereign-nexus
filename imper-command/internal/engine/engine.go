@@ -206,6 +206,7 @@ func (e *Engine) SubmitDecree(ctx context.Context, in *pb.W4RomanDecree) (*pb.Re
 		}
 		out.Symmetry = r.GetSymmetry()
 		out.Reason = r.GetReason()
+		out.GlyphTrace = r.GetGlyphTrace() // Lumina: JANUS's trace of the last part reached (display only, passed through)
 		e.recordPart(out, part, r)
 		if !sent(r.GetStatus()) {
 			if out.AmountUnits == 0 {

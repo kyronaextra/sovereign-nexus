@@ -384,6 +384,9 @@ async fn ledger_report_is_read_only_and_lists_open_parts() {
     assert_eq!(rows[0]["status"], "submitted");
     assert_eq!(rows[0]["has_raw_tx"], true);
     assert_eq!(rows[0]["legacy"], false);
+    // Lumina: a submitted part reads "Vault locked, recorded in the ledger, waiting for depth"; the seal is a marker only.
+    assert_eq!(rows[0]["glyph_trace"], "S ↑ ◇ ↔ ⊛ ⛁");
+    assert_eq!(j["seal"], "☿♊♋");
     assert_eq!(std::fs::read(&path).unwrap(), before, "the report never writes");
 
     // A missing DB is an error and is never created.

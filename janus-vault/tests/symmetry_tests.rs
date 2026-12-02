@@ -804,7 +804,7 @@ async fn reported_nonce_and_chain_lies_rejected() {
     assert_rejected(&r, &s, R::ReportedChainMismatch);
 }
 
-// ---------------- config + key hygiene + lumina placeholder ----------------
+// ---------------- config + key hygiene (the Lumina glyph lexicon is tested in lumina_tests.rs) ----------------
 
 #[test]
 fn safe_defaults() {
@@ -841,13 +841,4 @@ fn signer_errors_and_debug_never_contain_key() {
     let s = AlloySettler::from_env("TEST_SIGNER_KEY_Y", Duration::from_secs(1), Duration::from_secs(1), 10_000_000_000_000, chain).unwrap();
     let dbg = format!("{s:?}");
     assert!(!dbg.contains(&k[2..]) && dbg.contains("redacted"));
-}
-
-#[test]
-fn lumina_placeholder_state_machine() {
-    use janus_vault::lumina::{is_terminal, transition_allowed};
-    use janus_vault::lumina_pb::GlyphState as G;
-    assert!(transition_allowed(G::Proposed, G::Verified));
-    assert!(!transition_allowed(G::Proposed, G::Settled), "cannot settle without VERIFIED");
-    assert!(is_terminal(G::Rejected) && !is_terminal(G::Verified));
 }
