@@ -11,49 +11,69 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # Fail the Rust suite if the Sovereign Cloak Python cross-checks would otherwise be skipped
-  # (janus-vault/tests/cloak_vectors.rs). Harmless when that file is not on the branch.
+  # (janus-vault/tests/cloak_vectors.rs). This only takes effect once feat/sovereign-cloak is
+  # merged: that file is not on this branch. A cloak merge conflicts in Cargo.lock and will
+  # need the lockfile regenerated; do not merge cloak from this workflow.
   SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
 
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # dtolnay/rust-toolchain@master as of 2026-11-15 (df2a88e)
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.1"
-      - name: Install Python deps (includes cryptography for cloak cross-checks)
-        run: python3 -m pip install --require-hashes -r jana-brain/requirements.txt
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install Python deps in a venv (PEP 668)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -U pip
+          .venv/bin/pip install --require-hashes -r jana-brain/requirements.txt
+      - name: cargo audit
+        working-directory: janus-vault
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo audit
       - name: cargo test
         working-directory: janus-vault
         env:
           SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
-          SOVEREIGN_CLOAK_PYTHON: python3
+          SOVEREIGN_CLOAK_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: cargo test --locked
 
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: imper-command/go.sum
-      - name: go vet and test
+      - name: gofmt, vet, race tests, govulncheck
         working-directory: imper-command
         run: |
+          test -z "$(gofmt -l .)"
           go vet ./...
-          go test -count=1 ./...
+          go test -race -count=1 ./...
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          govulncheck ./...
 
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Install hashed lock (runtime + tests)
-        run: python3 -m pip install --require-hashes -r jana-brain/requirements-telegram.txt
+      - name: Install hashed lock in a venv (PEP 668)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -U pip
+          .venv/bin/pip install --require-hashes -r jana-brain/requirements-telegram.txt
       - name: pytest
         working-directory: jana-brain
-        run: python -m pytest -q
+        run: ../.venv/bin/python -m pytest -q

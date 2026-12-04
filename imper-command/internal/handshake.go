@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 const (
