@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,5 +125,114 @@ func TestQA_RedirectLoopDoesNotSpin(t *testing.T) {
 	_, err := NewClient().Handshake(context.Background(), srv.URL, "x", "intent-qa", 100)
 	if err == nil || n != 1 {
 		t.Fatalf("want error and exactly 1 request, got err=%v requests=%d", err, n)
+	}
+}
+
+func fetchPayload() PaymentPayload {
+	return PaymentPayload{X402Version: 1, Scheme: SchemeExact, Network: NetworkArbSep, TxHash: "0xabc", IntentID: "i-fetch", Part: 1, TotalParts: 1, Amount: "8000"}
+}
+
+func TestNewClientFetchTimeoutIsLongerThanHandshake(t *testing.T) {
+	c := NewClient()
+	if c.FetchHTTP == nil || c.FetchHTTP.Timeout != DefaultFetchTimeout || c.FetchHTTP.Timeout <= c.HTTP.Timeout {
+		t.Fatalf("fetch timeout %v must be set and longer than handshake %v", c.FetchHTTP.Timeout, c.HTTP.Timeout)
+	}
+	if c.FetchHTTP.CheckRedirect == nil {
+		t.Fatal("fetch client must not follow redirects")
+	}
+}
+
+// A slow seller that would blow the short handshake timeout must still deliver after payment.
+func TestFetchUsesItsOwnLongerTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		_, _ = io.WriteString(w, "content")
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: newHTTPClient(100 * time.Millisecond), FetchHTTP: newHTTPClient(5 * time.Second)}
+	if _, err := c.Handshake(context.Background(), srv.URL, "x", "i", 1); err == nil {
+		t.Fatal("handshake client should have timed out")
+	}
+	b, err := c.Fetch(context.Background(), srv.URL, "x", fetchPayload(), 1024)
+	if err != nil || string(b) != "content" {
+		t.Fatalf("fetch: %q %v", b, err)
+	}
+}
+
+// A transient 503 is retried with the identical payment proof and intent id.
+func TestFetchRetriesTransientFailureWithSameProof(t *testing.T) {
+	old := fetchRetryDelay
+	fetchRetryDelay = time.Millisecond
+	defer func() { fetchRetryDelay = old }()
+	var n atomic.Int32
+	var mu sync.Mutex
+	var proofs, intents []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		proofs = append(proofs, r.Header.Get(HeaderPayment))
+		intents = append(intents, r.Header.Get(HeaderIntent))
+		mu.Unlock()
+		if n.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "content")
+	}))
+	defer srv.Close()
+	b, err := NewClient().Fetch(context.Background(), srv.URL, "x", fetchPayload(), 1024)
+	if err != nil || string(b) != "content" {
+		t.Fatalf("fetch: %q %v", b, err)
+	}
+	if n.Load() != 2 {
+		t.Fatalf("want 2 requests, got %d", n.Load())
+	}
+	if proofs[0] == "" || proofs[0] != proofs[1] || intents[0] != "i-fetch" || intents[0] != intents[1] {
+		t.Fatalf("retry must reuse the same proof/intent: %v %v", proofs, intents)
+	}
+}
+
+// Redirects and client errors are not retried and are never followed.
+func TestFetchDoesNotRetryOrFollowRedirectsOrClientErrors(t *testing.T) {
+	old := fetchRetryDelay
+	fetchRetryDelay = time.Millisecond
+	defer func() { fetchRetryDelay = old }()
+	for _, code := range []int{http.StatusFound, http.StatusPaymentRequired, http.StatusForbidden} {
+		var n atomic.Int32
+		final := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("redirect target must not be contacted")
+		}))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n.Add(1)
+			if code == http.StatusFound {
+				http.Redirect(w, r, final.URL, code)
+				return
+			}
+			w.WriteHeader(code)
+		}))
+		_, err := NewClient().Fetch(context.Background(), srv.URL, "x", fetchPayload(), 1024)
+		if err == nil || !strings.Contains(err.Error(), "after payment") || n.Load() != 1 {
+			t.Fatalf("code %d: err=%v requests=%d", code, err, n.Load())
+		}
+		srv.Close()
+		final.Close()
+	}
+}
+
+// Persistent 5xx gives up after fetchMaxAttempts and returns the error.
+func TestFetchGivesUpAfterMaxAttempts(t *testing.T) {
+	old := fetchRetryDelay
+	fetchRetryDelay = time.Millisecond
+	defer func() { fetchRetryDelay = old }()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	if _, err := NewClient().Fetch(context.Background(), srv.URL, "x", fetchPayload(), 1024); err == nil {
+		t.Fatal("expected error")
+	}
+	if n.Load() != fetchMaxAttempts {
+		t.Fatalf("want %d attempts, got %d", fetchMaxAttempts, n.Load())
 	}
 }
