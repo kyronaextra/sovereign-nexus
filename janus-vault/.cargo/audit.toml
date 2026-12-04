@@ -1,0 +1,4 @@
+# cargo-audit config. Keep this file small so it cherry-picks cleanly onto other branches.
+# RUSTSEC-2026-0387 cannot be cleared without a breaking alloy 2.x bump (see SECURITY.md).
+[advisories]
+ignore = ["RUSTSEC-2026-0387"]
