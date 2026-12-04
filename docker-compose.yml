@@ -27,6 +27,14 @@ services:
       # Named volume for the ledger. Docker copies the image's owner (uid 10001) into a NEW empty volume
       # only; a volume created earlier by a root-owned image is NOT re-chowned. See docs/OPERATIONS.md.
       - janus-ledger:/app/data
+    # TCP smoke check: JANUS opens its ledger (needs the writable non-root volume) before it listens, so a
+    # listening port means startup succeeded. bash is in the debian-slim image; dash has no /dev/tcp.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/57052"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
     ports: ["127.0.0.1:57052:57052"]
 
   mockseller:
