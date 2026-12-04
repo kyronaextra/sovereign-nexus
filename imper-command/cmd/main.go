@@ -46,6 +46,9 @@ func main() {
 		}
 	}()
 
+	if err := tlsconf.CheckListen(cfg, os.Getenv("HERMES_ALLOW_INSECURE") == "true"); err != nil {
+		log.Fatalf("listener: %v", err)
+	}
 	lis, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		log.Fatal(err)

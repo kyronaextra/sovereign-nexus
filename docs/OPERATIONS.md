@@ -56,10 +56,12 @@ only on a trusted machine and never paste the key anywhere.
 |---|---|
 | JANUS listener | `tls_cert_path` + `tls_key_path` (TLS); add `tls_client_ca_path` to REQUIRE client certs. Plaintext on a non-loopback address is refused unless `allow_insecure_listen = true` / `JANUS_ALLOW_INSECURE_LISTEN=true`. |
 | IMPER → JANUS | `hermes.json` `tls.ca_cert_path` (+ `client_cert_path`/`client_key_path`). Plaintext only to loopback unless `HERMES_ALLOW_INSECURE=true`. |
-| IMPER listener | `tls.server_cert_path` + `server_key_path`; add `tls.client_ca_path` to require client certs. |
+| IMPER listener | `tls.server_cert_path` + `server_key_path`; add `tls.client_ca_path` to require client certs. Default `listen_addr` is `127.0.0.1:57051`. Plaintext on a non-loopback address is refused at startup unless TLS is configured or `HERMES_ALLOW_INSECURE=true` (same rule as JANUS). |
 | JANA → JANUS / IMPER | `NEXUS_CA_CERT` (+ `NEXUS_CLIENT_CERT`/`NEXUS_CLIENT_KEY`). Plaintext only to loopback unless `NEXUS_ALLOW_INSECURE=true`. |
 
 docker-compose uses the plaintext opt-ins on its private network (host ports are loopback-bound).
+
+Default ports: IMPER `127.0.0.1:57051`, JANUS `127.0.0.1:57052` (moved off 50051/50052, which the sandbox platform uses on this box).
 
 ## Optional IMPER reported state
 

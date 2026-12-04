@@ -133,14 +133,14 @@ func TestMutualTLSRoundTripAndRefusals(t *testing.T) {
 
 func TestDialFailsClosed(t *testing.T) {
 	c := config.Default()
-	c.JanusAddr = "janus:50052"
+	c.JanusAddr = "janus:57052"
 	if _, err := Dial(c, false); err == nil {
 		t.Fatal("plaintext to a non-loopback JANUS must be refused without the opt-in")
 	}
 	if _, err := Dial(c, true); err != nil {
 		t.Fatalf("opt-in plaintext: %v", err)
 	}
-	c.JanusAddr = "127.0.0.1:50052"
+	c.JanusAddr = "127.0.0.1:57052"
 	if _, err := Dial(c, false); err != nil {
 		t.Fatalf("loopback plaintext: %v", err)
 	}
@@ -183,9 +183,33 @@ func TestConfigValidationPairs(t *testing.T) {
 			t.Fatalf("%s is loopback", a)
 		}
 	}
-	for _, a := range []string{"0.0.0.0:1", "janus:50052", "10.0.0.1:1"} {
+	for _, a := range []string{"0.0.0.0:1", "janus:57052", "10.0.0.1:1"} {
 		if IsLoopback(a) {
 			t.Fatalf("%s is not loopback", a)
 		}
+	}
+}
+
+func TestCheckListenFailsClosed(t *testing.T) {
+	c := config.Default()
+	if err := CheckListen(c, false); err != nil {
+		t.Fatalf("default config must listen on loopback and pass: %v (listen_addr=%s)", err, c.ListenAddr)
+	}
+	if !IsLoopback(c.ListenAddr) {
+		t.Fatalf("default listen_addr %q must be loopback", c.ListenAddr)
+	}
+	for _, a := range []string{"0.0.0.0:57051", "10.0.0.5:57051", ":57051", "[::]:57051", "imper:57051"} {
+		c.ListenAddr = a
+		if CheckListen(c, false) == nil {
+			t.Fatalf("plaintext on %s must be refused without TLS or the opt-in", a)
+		}
+		if err := CheckListen(c, true); err != nil {
+			t.Fatalf("explicit opt-in on %s: %v", a, err)
+		}
+	}
+	c.ListenAddr = "0.0.0.0:57051"
+	c.TLS.ServerCertPath, c.TLS.ServerKeyPath = "s.pem", "s.key"
+	if err := CheckListen(c, false); err != nil {
+		t.Fatalf("a server certificate satisfies the guard: %v", err)
 	}
 }

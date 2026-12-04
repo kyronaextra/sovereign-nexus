@@ -77,6 +77,17 @@ func Server(c config.Config) ([]grpc.ServerOption, error) {
 	return []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tc))}, nil
 }
 
+// CheckListen refuses to start IMPER's gRPC listener in plaintext on a non-loopback address: that would let
+// anyone who can reach the port submit decrees with no authentication. It mirrors JANUS's rule
+// (allow_insecure_listen). A server certificate (TLS, ideally with tls.client_ca_path for mutual TLS) satisfies it;
+// otherwise the operator must opt in explicitly (HERMES_ALLOW_INSECURE=true, e.g. a private compose network).
+func CheckListen(c config.Config, allowInsecure bool) error {
+	if c.TLS.ServerCertPath != "" || IsLoopback(c.ListenAddr) || allowInsecure {
+		return nil
+	}
+	return fmt.Errorf("plaintext listener on non-loopback listen_addr %q: set tls.server_cert_path/server_key_path (and tls.client_ca_path for mTLS), bind to 127.0.0.1, or set HERMES_ALLOW_INSECURE=true on a private network", c.ListenAddr)
+}
+
 // IsLoopback reports whether host:port names 127.0.0.0/8, ::1 or localhost.
 func IsLoopback(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
