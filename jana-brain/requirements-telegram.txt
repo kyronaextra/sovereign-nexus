@@ -111,9 +111,7 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy' \
     --hash=sha256:f8ec5e643a9a937f64e1999eb9f75d072263751912dc5cd06d3c85f8f44be7c3 \
     --hash=sha256:fb92203a88b3d3053034db775110081c49d28be6551923805e039924093761e4 \
     --hash=sha256:fcd22650c908d7b7da162bbfaab594a1227a15d1643a98c68b122ac642fa2264
-    # via
-    #   -c requirements.txt
-    #   cryptography
+    # via cryptography
 colorama==0.4.6 ; sys_platform == 'win32' \
     --hash=sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
@@ -181,9 +179,7 @@ cryptography==51.0.1 \
     --hash=sha256:f6fd4281d300fcdae8e26c8de037ad750eebba51a167199542d3b231992945eb \
     --hash=sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
-    # via
-    #   -c requirements.txt
-    #   -r requirements.in
+    # via -r requirements-telegram.in
 grpcio==1.86.0 \
     --hash=sha256:0108144acfc20b248ff6c015fa08aaf74d4f8c306f652d51a1d84dfe8f84c8d5 \
     --hash=sha256:03d72aae6f35a5b6b6f00fe077153e2ddeb47cd936d791f0a236b587a425816f \
@@ -361,9 +357,7 @@ protobuf==7.36.2 \
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
-    # via
-    #   -c requirements.txt
-    #   cffi
+    # via cffi
 pycryptodome==4.7.0 \
     --hash=sha256:00cf858ea54b6cefb8fffde5facd9c4c6c722ebcce5811aa5b10d0fdad4ba683 \
     --hash=sha256:0220f8cbcc895fd8770e9978eda591ed141c58badade4959467869695540e62a \

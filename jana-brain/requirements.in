@@ -2,6 +2,3 @@
 #   uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
 grpcio>=1.66
 protobuf>=5.28
-
-# Needed for Sovereign Cloak Python/Rust cross-checks (cloak_vectors.rs, cloak pytest).
-cryptography>=42

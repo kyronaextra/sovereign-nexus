@@ -4,6 +4,9 @@
 # dev / tests / regenerating stubs
 grpcio-tools>=1.66
 pytest>=8
+# Test-only: Sovereign Cloak Python/Rust cross-checks (cloak_vectors.rs, cloak pytest). Not imported by any
+# runtime code, so it stays out of the production JANA image lock (requirements.txt).
+cryptography>=42
 # Only needed for the Telegram bot (jana-brain/src/telegram_bot). The JANA brain itself needs requirements.txt only.
 python-telegram-bot>=22,<23
 segno>=1.6          # pure-Python QR codes (PNG for the chat, bit matrix for the Mini App)

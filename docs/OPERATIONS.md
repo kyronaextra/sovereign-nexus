@@ -148,4 +148,7 @@ generated, fully pinned lockfiles with sha256 hashes (every transitive dependenc
     cd ../packaging/windows
     uv pip compile requirements-windows.in --universal --python-version 3.11 --generate-hashes -o requirements-windows.txt
 
+`cryptography` is test-only (Sovereign Cloak cross-checks): it lives in `requirements-telegram.in`/`.txt` (the dev/test lock), not in
+`requirements.txt`, which is what the production JANA image installs.
+
 Review the diff, run `pip-audit -r jana-brain/requirements-telegram.txt`, and run the tests before committing.
