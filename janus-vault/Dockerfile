@@ -9,6 +9,9 @@ WORKDIR /src/janus-vault
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+# ca-certificates is deliberately unpinned: the base image is pinned by digest, and pinning the apt version
+# would break the build whenever Debian security updates replace it.
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 janus \
@@ -19,7 +22,7 @@ COPY --chown=janus:janus janus-vault/config ./config
 # Default ledger path is data/janus-ledger.sqlite (relative to /app). The directory must be
 # writable by the non-root user; compose mounts a named volume here.
 RUN mkdir -p /app/data && chown -R janus:janus /app
-USER janus
+USER 10001:10001
 VOLUME ["/app/data"]
 EXPOSE 57052
 CMD ["janus-vault", "serve"]

@@ -10,5 +10,5 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY --chown=jana:jana shared-proto/generated/python ./generated
 COPY --chown=jana:jana jana-brain/src ./src
 ENV NEXUS_PROTO_PY=/app/generated
-USER jana
+USER 10001:10001
 ENTRYPOINT ["python", "src/main.py"]

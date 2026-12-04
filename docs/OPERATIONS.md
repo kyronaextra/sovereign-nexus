@@ -152,3 +152,15 @@ generated, fully pinned lockfiles with sha256 hashes (every transitive dependenc
 `requirements.txt`, which is what the production JANA image installs.
 
 Review the diff, run `pip-audit -r jana-brain/requirements-telegram.txt`, and run the tests before committing.
+
+## Docker: ledger volume and non-root user
+JANUS runs as uid/gid 10001 and keeps its ledger in the named volume `janus-ledger` mounted at `/app/data`
+(default `JANUS_DB_PATH=/app/data/janus-ledger.sqlite`). Docker copies the image directory's owner into a **new, empty**
+volume only. A `janus-ledger` volume created earlier by a root-owned image is **not re-chowned**, and JANUS will then fail
+closed (it cannot create or open the ledger). Fix it once, with the stack stopped and after taking a backup:
+
+    docker compose run --rm --no-deps --user 0 --entrypoint chown janus -R 10001:10001 /app/data
+
+(or remove the old volume if it holds nothing you need: `docker volume rm <project>_janus-ledger`). The JANUS ledger code also
+forces 0600 on the db and its `-wal`/`-shm` files and 0700 on any directory it creates.
+The images are built with the repo root as context; `.dockerignore` keeps `.git`, `target`, venvs, ledgers, `.env*`, keys and backups out.

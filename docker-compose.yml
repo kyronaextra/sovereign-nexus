@@ -24,6 +24,8 @@ services:
       JANUS_ALLOW_INSECURE_LISTEN: "true"
       RUST_LOG: info
     volumes:
+      # Named volume for the ledger. Docker copies the image's owner (uid 10001) into a NEW empty volume
+      # only; a volume created earlier by a root-owned image is NOT re-chowned. See docs/OPERATIONS.md.
       - janus-ledger:/app/data
     ports: ["127.0.0.1:57052:57052"]
 

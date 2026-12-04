@@ -13,6 +13,7 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 WORKDIR /app
 COPY --from=build --chown=nonroot:nonroot /out/imper /out/mockseller /usr/local/bin/
 COPY --chown=nonroot:nonroot imper-command/config ./config
-USER nonroot
+# Numeric uid:gid (distroless nonroot) so the runtime can verify non-root without /etc/passwd lookups.
+USER 65532:65532
 EXPOSE 57051 8402
 ENTRYPOINT ["/usr/local/bin/imper"]

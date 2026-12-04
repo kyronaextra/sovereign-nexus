@@ -1,0 +1,51 @@
+# Build context is the repo root for all three Dockerfiles. Keep secrets, state and bulk out of it.
+# VCS and CI
+.git
+.gitignore
+.github
+
+# Build output, virtualenvs, caches, dependencies
+**/target
+**/.venv
+**/venv
+**/env
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.e2e-bin
+
+# Ledgers and local state (never in an image)
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.sqlite-journal
+janus-vault/data
+telegram-data
+**/*.log
+**/*.pid
+
+# Secrets and keys
+.env
+.env.*
+**/.env
+**/.env.*
+**/private_keys*
+**/keystore
+**/*.key
+**/*.pem
+
+# Backups and archives
+backups
+**/*.tgz
+**/*.tar
+**/*.tar.gz
+**/*.tar.age
+**/*.zip
+**/*.bundle
+
+# Not needed to build the images
+docs
+test-suite
+packaging
+scripts
