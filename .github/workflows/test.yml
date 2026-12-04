@@ -1,9 +1,20 @@
 # Unit/integration tests. Settlement stays off; live-network tests are #[ignore] and are not run here.
+#
+# NOTE: this workflow has never run on GitHub. The docker job in particular is UNTESTED: the box that
+# wrote it has no Docker, so it was only checked with actionlint and by running the same JANUS
+# start-up natively. Expect to fix small things on its first real run.
 name: tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# One run per ref; a newer push cancels the older run.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,11 +25,15 @@ env:
   # (janus-vault/tests/cloak_vectors.rs). This only takes effect once feat/sovereign-cloak is
   # merged: that file is not on this branch. A cloak merge conflicts in Cargo.lock and will
   # need the lockfile regenerated; do not merge cloak from this workflow.
+  # Plan for when cloak merges (no workflow edit needed): the "negative test" step in the rust job
+  # switches on by itself (it is gated on that file existing) and proves the guard works by running
+  # cloak_vectors with no usable Python and requiring it to FAIL.
   SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
 
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # dtolnay/rust-toolchain@master as of 2026-11-15 (df2a88e)
@@ -29,41 +44,86 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Python deps in a venv (PEP 668)
+        # The test lock includes cryptography (cloak cross-checks). The bundled pip is used as is.
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -U pip
           .venv/bin/pip install --require-hashes -r jana-brain/requirements-telegram.txt
+      - name: Install cargo-audit 0.23.0 (prebuilt, checksum-verified)
+        # Prebuilt static binary instead of compiling it on every run. sha256 was recorded on 2026-12-03
+        # from the rustsec/rustsec release asset (trust on first use); update both lines to upgrade.
+        run: |
+          set -euo pipefail
+          url="https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz"
+          sum="4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+          curl -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" "$url"
+          echo "$sum  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cargo-audit"
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP/cargo-audit" --strip-components=1
+          echo "$RUNNER_TEMP/cargo-audit" >> "$GITHUB_PATH"
       - name: cargo audit
         working-directory: janus-vault
-        run: |
-          cargo install cargo-audit --locked --version 0.23.0
-          cargo audit
+        run: cargo-audit audit
       - name: cargo test
         working-directory: janus-vault
         env:
           SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
           SOVEREIGN_CLOAK_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: cargo test --locked
+      # Skipped (hashFiles is empty) until feat/sovereign-cloak is merged, then it runs automatically.
+      # Proves SOVEREIGN_CLOAK_REQUIRE_PYTHON is a real guard: with every Python candidate replaced by a stub
+      # that cannot import cryptography, cloak_vectors must FAIL with the "REQUIRE_PYTHON=1 but no Python" message,
+      # not silently skip.
+      - name: Negative test - cloak_vectors must fail without Python (skipped until cloak merges)
+        if: ${{ hashFiles('janus-vault/tests/cloak_vectors.rs') != '' }}
+        working-directory: janus-vault
+        env:
+          SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
+        run: |
+          set -uo pipefail
+          stub="$RUNNER_TEMP/nopython"
+          mkdir -p "$stub"
+          printf '#!/bin/sh\nexit 1\n' > "$stub/python3"
+          chmod +x "$stub/python3"
+          export SOVEREIGN_CLOAK_PYTHON="$stub/python3"
+          export PATH="$stub:$PATH"
+          if cargo test --locked --test cloak_vectors > "$RUNNER_TEMP/negative.log" 2>&1; then
+            echo "::error::cloak_vectors passed with no usable Python: SOVEREIGN_CLOAK_REQUIRE_PYTHON is not enforced"
+            exit 1
+          fi
+          grep -q "SOVEREIGN_CLOAK_REQUIRE_PYTHON=1 but no Python" "$RUNNER_TEMP/negative.log" \
+            || { echo "::error::cloak_vectors failed, but not because of the REQUIRE_PYTHON guard"; tail -40 "$RUNNER_TEMP/negative.log"; exit 1; }
+          echo "guard works: cloak_vectors failed closed without Python"
 
   go:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache-dependency-path: imper-command/go.sum
+      - name: Cache govulncheck v1.10.0
+        id: govulncheck-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/govulncheck-bin
+          key: govulncheck-v1.10.0-go1.27.4-${{ runner.os }}
+      - name: Install govulncheck v1.10.0
+        # go install verifies module hashes through the Go checksum database (GONOSUMDB is not set).
+        if: steps.govulncheck-cache.outputs.cache-hit != 'true'
+        run: GOBIN="$HOME/govulncheck-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - name: gofmt, vet, race tests, govulncheck
         working-directory: imper-command
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -race -count=1 ./...
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          govulncheck ./...
+          "$HOME/govulncheck-bin/govulncheck" ./...
 
   python:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -72,8 +132,53 @@ jobs:
       - name: Install hashed lock in a venv (PEP 668)
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install -U pip
           .venv/bin/pip install --require-hashes -r jana-brain/requirements-telegram.txt
       - name: pytest
         working-directory: jana-brain
         run: ../.venv/bin/python -m pytest -q
+
+  # UNTESTED: written on a box without Docker (checked with actionlint only). Builds all three images
+  # (digest-pinned bases, non-root, .dockerignore) and starts JANUS once through compose with a TCP
+  # health check, then checks it runs as uid 10001 and created its ledger as 0600 in the named volume.
+  # Testnet only; settlement is off and no secrets or RPC URL are provided.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build all three images
+        run: |
+          set -euo pipefail
+          docker build -f janus-vault/Dockerfile -t nexus-janus:ci .
+          docker build -f imper-command/Dockerfile -t nexus-imper:ci .
+          docker build -f jana-brain/Dockerfile -t nexus-jana:ci .
+      - name: Images run as a numeric non-root user
+        run: |
+          set -euo pipefail
+          for img in nexus-janus:ci nexus-imper:ci nexus-jana:ci; do
+            u="$(docker image inspect --format '{{.Config.User}}' "$img")"
+            echo "$img user=$u"
+            case "$u" in
+              ""|0|0:*|root|root:*) echo "::error::$img runs as root"; exit 1 ;;
+            esac
+          done
+      - name: compose up janus (once) with health check
+        run: |
+          set -euo pipefail
+          docker compose build janus
+          docker compose up -d --wait --wait-timeout 90 janus
+          docker compose ps janus
+      - name: JANUS smoke check (uid, ledger file mode, settlement off)
+        run: |
+          set -euo pipefail
+          uid="$(docker compose exec -T janus id -u)"
+          [ "$uid" = "10001" ] || { echo "::error::janus runs as uid $uid"; exit 1; }
+          mode="$(docker compose exec -T janus stat -c '%a %u' /app/data/janus-ledger.sqlite)"
+          echo "ledger mode/uid: $mode"
+          [ "$mode" = "600 10001" ] || { echo "::error::unexpected ledger mode/owner: $mode"; exit 1; }
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color janus || true
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
