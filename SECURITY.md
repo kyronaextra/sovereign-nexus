@@ -4,7 +4,7 @@
 
 **Status:** accepted for testnet. **Re-check date:** 2027-01-03.
 
-`cargo audit` reports RUSTSEC-2026-0387 (timing variability in operations that are meant to be constant-time) in `crypto-bigint 0.5.5`. JANUS pulls that crate in through **alloy 1.x → alloy-signer → elliptic-curve 0.13 → crypto-bigint 0.5.5**. A bump to alloy 2.7 was tried in a scratch tree during the 2026-12-03 baseline fixes: it still pulled crypto-bigint 0.5.5, and it broke `janus-vault/src/settlement.rs` (nontrivial API change). The bump was not kept.
+`cargo audit` reports RUSTSEC-2026-0387 (timing variability in operations that are meant to be constant-time) in `crypto-bigint 0.5.5`. JANUS pulls that crate in through **alloy 1.8.3 (latest 1.x) → alloy-signer → elliptic-curve 0.13.8 → crypto-bigint 0.5.5** (also via k256 0.13.4). On 2026-12-03, `cargo update -p crypto-bigint` and `cargo update -p alloy` changed nothing; `cargo update -p crypto-bigint --precise 0.7.11` failed because elliptic-curve 0.13.8 requires `crypto-bigint = "^0.5"`. Latest alloy is 2.7.0; **alloy-signer 2.7.0 still depends on elliptic-curve ^0.13 and k256 ^0.13**, so a breaking alloy 2 bump would still pull 0.5.5 and would not clear the advisory (it also breaks `janus-vault/src/settlement.rs`). The bump was not kept. A real fix needs alloy (or k256 / elliptic-curve) to move to elliptic-curve 0.14 / crypto-bigint >= 0.7.6.
 
 The advisory is a **local timing** issue (an attacker needs to run on the same machine and observe timing of key operations). Settlement is testnet-only today (`settlement_enabled = false` by default; mainnet is refused unless `allow_mainnet` is set).
 

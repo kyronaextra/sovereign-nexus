@@ -1,4 +1,18 @@
 # cargo-audit config. Keep this file small so it cherry-picks cleanly onto other branches.
-# RUSTSEC-2026-0387 cannot be cleared without a breaking alloy 2.x bump (see SECURITY.md).
+#
+# RUSTSEC-2026-0387 (crypto-bigint 0.5.5, timing variability in operations that are
+# meant to be constant-time) is ignored, not fixed. Tried again on 2026-12-03 on
+# fix/qa-baseline-2026-12-03:
+#   cargo update -p crypto-bigint                 -> locked 0 packages (stays 0.5.5)
+#   cargo update -p alloy                         -> still alloy 1.8.3 (latest 1.x)
+#   cargo update -p crypto-bigint --precise 0.7.11
+#     failed: elliptic-curve 0.13.8 requires crypto-bigint = "^0.5"
+# Chain: janus-vault -> alloy 1.8.3 -> alloy-signer -> elliptic-curve 0.13.8
+#        -> crypto-bigint 0.5.5 (also via k256 0.13.4 -> elliptic-curve 0.13.8).
+# A fix needs crypto-bigint >= 0.7.6, which is only in elliptic-curve 0.14 /
+# k256 0.14. Latest alloy is 2.7.0; alloy-signer 2.7.0 still depends on
+# elliptic-curve ^0.13 and k256 ^0.13, so a breaking alloy 2 bump would still
+# pull 0.5.5 and would not clear the advisory (it also breaks settlement.rs).
+# Re-check by 2027-01-03. See SECURITY.md. Testnet only; settlement is off.
 [advisories]
 ignore = ["RUSTSEC-2026-0387"]
