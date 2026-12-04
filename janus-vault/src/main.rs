@@ -273,9 +273,7 @@ async fn serve(args: &[String]) -> Result<(), BoxErr> {
     let tls = grpc::server_tls(&cfg)?;
     tracing::info!(chains = ?cfg.allowed_chain_ids, chain = %chain.describe(), settler = %settler.describe(), db = %cfg.db_path, tls = tls.is_some(), mtls = !cfg.tls_client_ca_path.trim().is_empty(), "JANUS starting on {}", cfg.listen_addr);
     let addr = cfg.listen_addr.parse()?;
-    if let Some(dir) = std::path::Path::new(&cfg.db_path).parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
+    // No create_dir_all here: Ledger::open creates every missing parent directory as 0700 (and the db 0600).
     let ledger = Ledger::open(&cfg.db_path).await?;
     // Fix 4: prune on open, then at most once per interval.
     let pruned = ledger.prune_expired_nonces(chrono::Utc::now().timestamp()).await?;
