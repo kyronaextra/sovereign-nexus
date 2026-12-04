@@ -1,0 +1,5 @@
+# Pin the Rust toolchain used to build JANUS (audit follow-up).
+# Floor requested: 1.90 or newer. The toolchain shipped on this box under
+# /workspace/sovereign-nexus/tools/rustup is rustc 1.100.1, so that is the pin.
+[toolchain]
+channel = "1.100.1"
