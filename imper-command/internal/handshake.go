@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 	"net/url"
 	"strconv"
 )
@@ -99,7 +100,20 @@ type Client struct {
 	HTTP *http.Client
 }
 
-func NewClient() *Client { return &Client{HTTP: &http.Client{}} }
+// DefaultHandshakeTimeout is the outbound HTTP timeout used by NewClient.
+// Handshake/Fetch also honor the caller's context deadline (Directive 4).
+const DefaultHandshakeTimeout = 10 * time.Second
+
+func NewClient() *Client {
+	return &Client{HTTP: &http.Client{
+		Timeout: DefaultHandshakeTimeout,
+		// Never follow redirects: a 3xx from the seller must fail closed, not
+		// silently GET a different host or lose the 402 Payment Required.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
+}
 
 func assetURL(base, asset string) string {
 	return base + "/asset/" + url.PathEscape(asset)
