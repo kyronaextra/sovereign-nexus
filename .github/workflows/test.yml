@@ -1,0 +1,59 @@
+# Unit/integration tests. Settlement stays off; live-network tests are #[ignore] and are not run here.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Fail the Rust suite if the Sovereign Cloak Python cross-checks would otherwise be skipped
+  # (janus-vault/tests/cloak_vectors.rs). Harmless when that file is not on the branch.
+  SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: Install Python deps (includes cryptography for cloak cross-checks)
+        run: python3 -m pip install --require-hashes -r jana-brain/requirements.txt
+      - name: cargo test
+        working-directory: janus-vault
+        env:
+          SOVEREIGN_CLOAK_REQUIRE_PYTHON: "1"
+          SOVEREIGN_CLOAK_PYTHON: python3
+        run: cargo test --locked
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: imper-command/go.sum
+      - name: go vet and test
+        working-directory: imper-command
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install hashed lock (runtime + tests)
+        run: python3 -m pip install --require-hashes -r jana-brain/requirements-telegram.txt
+      - name: pytest
+        working-directory: jana-brain
+        run: python -m pytest -q
