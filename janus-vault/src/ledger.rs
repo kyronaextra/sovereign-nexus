@@ -863,37 +863,77 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn file_mode(path: &str) -> u32 {
+    fn file_mode(path: &str) -> Option<u32> {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777)
     }
 
+    /// Process-global umask(2); always restored on drop so other tests are not left with umask 000.
+    #[cfg(unix)]
+    struct UmaskGuard(u32);
+    #[cfg(unix)]
+    impl UmaskGuard {
+        fn set(mask: u32) -> Self {
+            extern "C" {
+                fn umask(mask: u32) -> u32;
+            }
+            Self(unsafe { umask(mask) })
+        }
+    }
+    #[cfg(unix)]
+    impl Drop for UmaskGuard {
+        fn drop(&mut self) {
+            extern "C" {
+                fn umask(mask: u32) -> u32;
+            }
+            unsafe { umask(self.0) };
+        }
+    }
+
+    /// QA behavioral test: after real writes, db/-wal/-shm are 0600 and a newly created
+    /// parent directory is 0700, under both umask 022 and umask 000. Reopening a 644
+    /// ledger tightens modes again and keeps the data.
+    #[cfg(unix)]
     #[tokio::test]
-    async fn ledger_files_are_mode_0600() {
-        let path = tmp_path("perms");
-        let l = Ledger::open(&path).await.unwrap();
-        #[cfg(unix)]
-        {
-            assert_eq!(file_mode(&path), 0o600, "db");
-            for suffix in ["-wal", "-shm"] {
-                let p = format!("{path}{suffix}");
-                if std::path::Path::new(&p).exists() {
-                    assert_eq!(file_mode(&p), 0o600, "{p}");
+    async fn qa_new_ledger_db_wal_shm_are_0600_after_writes() {
+        use std::os::unix::fs::PermissionsExt;
+        for umask in [0o022, 0o000] {
+            let _umask = UmaskGuard::set(umask);
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("janus-ledger-qa-{umask:o}-{}-{nanos}", std::process::id()));
+            let path = dir.join("nested").join("janus-ledger.sqlite");
+            let path_s = path.to_string_lossy().into_owned();
+            let l = Ledger::open(&path_s).await.unwrap();
+            l.burn_nonce("n1".into(), 4_000_000_000, 1_000).await.unwrap();
+            l.register_decree("d1".into(), vec![1, 2, 3]).await.unwrap();
+            let mut seen = vec![];
+            for s in ["", "-wal", "-shm", "-journal"] {
+                if let Some(m) = file_mode(&format!("{path_s}{s}")) {
+                    seen.push((s.to_string(), format!("{m:o}")));
+                    assert_eq!(m, 0o600, "umask {umask:o} file {s:?} mode {m:o}");
                 }
             }
-        }
-        drop(l);
-        // An existing world-readable file must be tightened on reopen.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(file_mode(&path), 0o644);
-            let l2 = Ledger::open(&path).await.unwrap();
-            assert_eq!(file_mode(&path), 0o600, "reopen tightened db");
+            let parent = dir.join("nested");
+            let dm = file_mode(&parent.to_string_lossy()).unwrap();
+            assert_eq!(dm, 0o700, "umask {umask:o} new parent dir mode {dm:o}");
+            assert!(seen.iter().any(|(s, _)| s.is_empty()), "db file exists");
+            drop(l);
+            for s in ["", "-wal", "-shm"] {
+                let p = format!("{path_s}{s}");
+                if file_mode(&p).is_some() {
+                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+                }
+            }
+            let l2 = Ledger::open(&path_s).await.unwrap();
+            assert!(l2.nonce_used("n1".into()).await.unwrap(), "umask {umask:o}: data survived reopen");
+            for s in ["", "-wal", "-shm"] {
+                if let Some(m) = file_mode(&format!("{path_s}{s}")) {
+                    assert_eq!(m, 0o600, "umask {umask:o} reopen {s:?} {m:o}");
+                }
+            }
             drop(l2);
+            let _ = std::fs::remove_dir_all(&dir);
         }
-        cleanup(&path);
     }
 
     #[tokio::test]

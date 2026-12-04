@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPaymentRoundTrip(t *testing.T) {
@@ -84,5 +85,43 @@ func TestHandshakeDoesNotFollowRedirect(t *testing.T) {
 	}
 	if !errors.Is(err, ErrNotPaymentRequired) {
 		t.Fatalf("want ErrNotPaymentRequired, got %v", err)
+	}
+}
+
+// A hung seller must not hang IMPER even if the caller passes a context with no deadline.
+func TestQA_HandshakeTimesOutOnHungSeller(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(30 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	start := time.Now()
+	_, err := NewClient().Handshake(context.Background(), srv.URL, "x", "intent-qa", 100)
+	el := time.Since(start)
+	t.Logf("handshake returned after %v err=%v", el.Round(100*time.Millisecond), err)
+	if err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if el < 9*time.Second || el > 12*time.Second {
+		t.Fatalf("expected ~10s timeout, got %v", el)
+	}
+}
+
+// Redirect to the same path must never spin, and a seller on another host is not contacted
+// (see TestHandshakeDoesNotFollowRedirect). Exactly one request is issued.
+func TestQA_RedirectLoopDoesNotSpin(t *testing.T) {
+	var n int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		http.Redirect(w, r, r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	_, err := NewClient().Handshake(context.Background(), srv.URL, "x", "intent-qa", 100)
+	if err == nil || n != 1 {
+		t.Fatalf("want error and exactly 1 request, got err=%v requests=%d", err, n)
 	}
 }
