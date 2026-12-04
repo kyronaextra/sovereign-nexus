@@ -33,3 +33,15 @@ janus-vault/data/
 
 # JANA Telegram bot local state (never commit)
 telegram-data/
+
+# Runtime state and logs (audit L3): never commit
+*.log
+*.pid
+telegram-data/
+bot.env
+coinbase-balances.json
+*.zip
+# Foundry output can embed the RPC URL (which carries an API key)
+jana-token/cache/
+jana-token/broadcast/
+*.recovery.json
