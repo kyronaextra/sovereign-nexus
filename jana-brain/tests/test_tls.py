@@ -80,10 +80,10 @@ def test_mtls_round_trip_and_refusals(server):
 
 def test_channel_config_fails_closed(tmp_path):
     with pytest.raises(ValueError):
-        main.channel("janus:50052", {})  # plaintext to a remote host
-    main.channel("janus:50052", {"NEXUS_ALLOW_INSECURE": "true"}).close()
-    main.channel("127.0.0.1:50052", {}).close()
-    main.channel("localhost:50052", {}).close()
+        main.channel("janus:57052", {})  # plaintext to a remote host
+    main.channel("janus:57052", {"NEXUS_ALLOW_INSECURE": "true"}).close()
+    main.channel("127.0.0.1:57052", {}).close()
+    main.channel("localhost:57052", {}).close()
     with pytest.raises(ValueError):
         main.channel("127.0.0.1:1", {"NEXUS_CLIENT_CERT": "/x"})  # cert without key
     with pytest.raises(ValueError):

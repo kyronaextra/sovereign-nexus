@@ -11,5 +11,5 @@ FROM gcr.io/distroless/static-debian12
 WORKDIR /app
 COPY --from=build /out/imper /out/mockseller /usr/local/bin/
 COPY imper-command/config ./config
-EXPOSE 50051 8402
+EXPOSE 57051 8402
 ENTRYPOINT ["/usr/local/bin/imper"]

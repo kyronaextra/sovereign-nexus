@@ -155,8 +155,8 @@ def summary(r: pb.Receipt) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="jana")
     ap.add_argument("query")
-    ap.add_argument("--imper", default=os.environ.get("IMPER_ADDR", os.environ.get("HERMES_ADDR", "127.0.0.1:50051")))
-    ap.add_argument("--janus", default=os.environ.get("JANUS_ADDR", "127.0.0.1:50052"))
+    ap.add_argument("--imper", default=os.environ.get("IMPER_ADDR", os.environ.get("HERMES_ADDR", "127.0.0.1:57051")))
+    ap.add_argument("--janus", default=os.environ.get("JANUS_ADDR", "127.0.0.1:57052"))
     ap.add_argument("--dry-run", action="store_true", help="classify and print the decree only")
     ap.add_argument("--timeout", type=float, default=SUBMIT_TIMEOUT_SECS, help="seconds to wait for the receipt")
     a = ap.parse_args(argv)

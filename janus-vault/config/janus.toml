@@ -2,7 +2,7 @@
 # Loopback by default (round 3). Plaintext gRPC on a NON-loopback address is refused at startup
 # unless TLS is configured below or allow_insecure_listen = true (e.g. a private compose network:
 # JANUS_LISTEN_ADDR + JANUS_ALLOW_INSECURE_LISTEN=true in docker-compose.yml).
-listen_addr = "127.0.0.1:50052"
+listen_addr = "127.0.0.1:57052"
 allow_insecure_listen = false
 # TLS (PEM file paths; the files are never committed). cert + key enable TLS; adding
 # tls_client_ca_path REQUIRES every client to present a cert signed by that CA (mutual TLS).

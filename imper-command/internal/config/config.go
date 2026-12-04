@@ -85,8 +85,8 @@ const DefaultPrivacyLine = "I do not provide identity; I provide payment proofs.
 
 func Default() Config {
 	return Config{
-		ListenAddr:      "0.0.0.0:50051",
-		JanusAddr:       "127.0.0.1:50052",
+		ListenAddr:      "127.0.0.1:57051",
+		JanusAddr:       "127.0.0.1:57052",
 		ProposalTTLSecs: 120,
 		Directives: Directives{
 			PriceCeiling: PriceCeiling{Enabled: true},

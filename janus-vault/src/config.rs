@@ -281,7 +281,7 @@ pub struct JanusConfig {
 impl Default for JanusConfig {
     fn default() -> Self {
         Self {
-            listen_addr: "127.0.0.1:50052".into(),
+            listen_addr: "127.0.0.1:57052".into(),
             allow_insecure_listen: false,
             tls_cert_path: String::new(),
             tls_key_path: String::new(),
@@ -535,9 +535,9 @@ mod tests {
     #[test]
     fn plaintext_listen_needs_loopback_tls_or_opt_in() {
         assert!(JanusConfig::default().validate().is_ok(), "default listens on loopback");
-        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:50052\"").is_err());
-        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:50052\"\nallow_insecure_listen = true").is_ok());
-        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:50052\"\ntls_cert_path = \"/c.pem\"\ntls_key_path = \"/k.pem\"").is_ok());
+        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:57052\"").is_err());
+        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:57052\"\nallow_insecure_listen = true").is_ok());
+        assert!(JanusConfig::from_toml_str("listen_addr = \"0.0.0.0:57052\"\ntls_cert_path = \"/c.pem\"\ntls_key_path = \"/k.pem\"").is_ok());
         assert!(JanusConfig::from_toml_str("listen_addr = \"[::1]:1\"").is_ok());
         assert!(JanusConfig::from_toml_str("listen_addr = \"localhost:1\"").is_ok());
         assert!(JanusConfig::from_toml_str("listen_addr = \"janus.internal:1\"").is_err());

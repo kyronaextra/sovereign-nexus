@@ -51,7 +51,7 @@ async fn start(p: &Pki) -> (String, std::path::PathBuf) {
     };
     let (cert, key, ca) = (w("server.pem", &p.server.0), w("server.key", &p.server.1), w("ca.pem", &p.ca_pem));
     let toml = format!(
-        "listen_addr = \"0.0.0.0:50052\"\ntls_cert_path = \"{cert}\"\ntls_key_path = \"{key}\"\ntls_client_ca_path = \"{ca}\"\nrequire_two_part = false\n"
+        "listen_addr = \"0.0.0.0:57052\"\ntls_cert_path = \"{cert}\"\ntls_key_path = \"{key}\"\ntls_client_ca_path = \"{ca}\"\nrequire_two_part = false\n"
     );
     // A non-loopback listen address is accepted because TLS is configured (no opt-in needed).
     let c = JanusConfig::from_toml_str(&toml).unwrap();

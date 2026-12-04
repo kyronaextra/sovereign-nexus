@@ -12,5 +12,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY --from=build /src/janus-vault/target/release/janus-vault /usr/local/bin/janus-vault
 COPY janus-vault/config ./config
-EXPOSE 50052
+EXPOSE 57052
 CMD ["janus-vault", "serve"]

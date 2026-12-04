@@ -1,6 +1,6 @@
 {
-  "listen_addr": "0.0.0.0:50051",
-  "janus_addr": "janus:50052",
+  "listen_addr": "127.0.0.1:57051",
+  "janus_addr": "janus:57052",
   "proposal_ttl_secs": 120,
   "sellers": [
     { "id": "mock-seller-1", "url": "http://mockseller:8402" },
