@@ -301,7 +301,37 @@ fn part_token(tx: &rusqlite::Transaction, intent: &str, part: u32) -> LedgerResu
 }
 
 fn is_memory_db(path: &str) -> bool {
-    path == ":memory:" || path.starts_with("file:") && path.contains("mode=memory")
+    path == ":memory:" || (path.starts_with("file:") && path.contains("mode=memory"))
+}
+
+/// The filesystem path SQLite will actually use, or None when there is nothing on disk to secure
+/// (in-memory databases, or a `file:` URI we cannot map to a local path, e.g. one with a host).
+/// A `file:` URI such as `file:/x/l.sqlite?mode=rwc` or `file:///x/l.sqlite` maps to `/x/l.sqlite`;
+/// it must never be created as a literal file named `file:...`.
+fn ledger_fs_path(path: &str) -> Option<std::path::PathBuf> {
+    if is_memory_db(path) {
+        return None;
+    }
+    let Some(rest) = path.strip_prefix("file:") else {
+        return Some(std::path::PathBuf::from(path));
+    };
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let rest = match rest.strip_prefix("//") {
+        // file:///abs/path (empty authority) or file://localhost/abs/path
+        Some(after) => {
+            let (host, tail) = after.split_at(after.find('/').unwrap_or(after.len()));
+            if host.is_empty() || host == "localhost" {
+                tail
+            } else {
+                return None;
+            }
+        }
+        None => rest,
+    };
+    if rest.is_empty() || rest.contains('%') {
+        return None; // percent-encoded or empty: do not guess
+    }
+    Some(std::path::PathBuf::from(rest))
 }
 
 fn chmod_0600(path: &std::path::Path) -> std::io::Result<()> {
@@ -312,13 +342,18 @@ fn chmod_0600(path: &std::path::Path) -> std::io::Result<()> {
         perms.set_mode(0o600);
         std::fs::set_permissions(path, perms)?;
     }
+    #[cfg(not(unix))]
     let _ = path;
     Ok(())
 }
 
-fn chmod_ledger_sidecars(path: &str) -> LedgerResult<()> {
+/// Tighten the db and its SQLite sidecars to 0600. Fails closed: any chmod error is returned, so a
+/// ledger that cannot be locked down is never used.
+fn chmod_ledger_sidecars(path: &std::path::Path) -> LedgerResult<()> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
-        let p = std::path::PathBuf::from(format!("{path}{suffix}"));
+        let mut os = path.as_os_str().to_owned();
+        os.push(suffix);
+        let p = std::path::PathBuf::from(os);
         if p.exists() {
             chmod_0600(&p).map_err(|e| LedgerError::from_msg(format!("chmod 0600 {}: {e}", p.display())))?;
         }
@@ -326,45 +361,36 @@ fn chmod_ledger_sidecars(path: &str) -> LedgerResult<()> {
     Ok(())
 }
 
-/// Create a new ledger file as mode 0600 if it does not exist, and tighten
-/// permissions on the db plus SQLite sidecars. Existing parent directories are
-/// left alone (they may hold other files). `:memory:` is a no-op.
+/// Create every missing parent directory as 0700 (not just the leaf), create a new ledger file as
+/// 0600, and tighten the db plus SQLite sidecars. Existing directories are left alone (they may hold
+/// other files). In-memory databases are a no-op.
 fn secure_ledger_files(path: &str) -> LedgerResult<()> {
-    if is_memory_db(path) {
+    let Some(p) = ledger_fs_path(path) else {
         return Ok(());
-    }
-    let p = std::path::Path::new(path);
+    };
     if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
         if !dir.exists() {
-            std::fs::create_dir_all(dir).map_err(|e| LedgerError::from_msg(e.to_string()))?;
+            let mut b = std::fs::DirBuilder::new();
+            b.recursive(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+                use std::os::unix::fs::DirBuilderExt;
+                b.mode(0o700);
             }
+            b.create(dir).map_err(|e| LedgerError::from_msg(format!("create {}: {e}", dir.display())))?;
         }
     }
     if !p.exists() {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            let _f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(p)
-                .map_err(|e| LedgerError::from_msg(e.to_string()))?;
+            o.mode(0o600);
         }
-        #[cfg(not(unix))]
-        {
-            let _f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(p)
-                .map_err(|e| LedgerError::from_msg(e.to_string()))?;
-        }
+        o.open(&p).map_err(|e| LedgerError::from_msg(format!("create {}: {e}", p.display())))?;
     }
-    chmod_ledger_sidecars(path)
+    chmod_ledger_sidecars(&p)
 }
 
 fn open_conn(path: &str) -> LedgerResult<Connection> {
@@ -372,8 +398,10 @@ fn open_conn(path: &str) -> LedgerResult<Connection> {
     let mut conn = Connection::open(path)?;
     migrate(&mut conn)?;
     upgrade(&conn)?;
-    // SQLite may have just created -wal/-shm with the process umask (often 0644).
-    let _ = chmod_ledger_sidecars(path);
+    // SQLite may have just created -wal/-shm with the process umask (often 0644). Fail closed.
+    if let Some(p) = ledger_fs_path(path) {
+        chmod_ledger_sidecars(&p)?;
+    }
     Ok(conn)
 }
 
@@ -868,72 +896,114 @@ mod tests {
         std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777)
     }
 
-    /// Process-global umask(2); always restored on drop so other tests are not left with umask 000.
+    const UMASK_CHILD_ENV: &str = "JANUS_LEDGER_TEST_UMASK";
+
+    /// Body of the QA behavioral test: after real writes, db/-wal/-shm are 0600 and every newly
+    /// created parent directory is 0700; reopening a 644 ledger tightens modes and keeps the data.
     #[cfg(unix)]
-    struct UmaskGuard(u32);
-    #[cfg(unix)]
-    impl UmaskGuard {
-        fn set(mask: u32) -> Self {
-            extern "C" {
-                fn umask(mask: u32) -> u32;
+    async fn ledger_mode_behaviour(label: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("janus-ledger-qa-{label}-{}-{nanos}", std::process::id()));
+        let path = dir.join("nested").join("deeper").join("janus-ledger.sqlite");
+        let path_s = path.to_string_lossy().into_owned();
+        let l = Ledger::open(&path_s).await.unwrap();
+        l.burn_nonce("n1".into(), 4_000_000_000, 1_000).await.unwrap();
+        l.register_decree("d1".into(), vec![1, 2, 3]).await.unwrap();
+        let mut seen = vec![];
+        for s in ["", "-wal", "-shm", "-journal"] {
+            if let Some(m) = file_mode(&format!("{path_s}{s}")) {
+                seen.push(s.to_string());
+                assert_eq!(m, 0o600, "{label}: file {s:?} mode {m:o}");
             }
-            Self(unsafe { umask(mask) })
         }
-    }
-    #[cfg(unix)]
-    impl Drop for UmaskGuard {
-        fn drop(&mut self) {
-            extern "C" {
-                fn umask(mask: u32) -> u32;
+        assert!(seen.iter().any(|s| s.is_empty()), "db file exists");
+        // every directory created by the ledger (all levels, not only the leaf) is 0700
+        for d in [dir.clone(), dir.join("nested"), dir.join("nested").join("deeper")] {
+            let dm = file_mode(&d.to_string_lossy()).unwrap();
+            assert_eq!(dm, 0o700, "{label}: dir {} mode {dm:o}", d.display());
+        }
+        drop(l);
+        for s in ["", "-wal", "-shm"] {
+            let p = format!("{path_s}{s}");
+            if file_mode(&p).is_some() {
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
             }
-            unsafe { umask(self.0) };
         }
+        let l2 = Ledger::open(&path_s).await.unwrap();
+        assert!(l2.nonce_used("n1".into()).await.unwrap(), "{label}: data survived reopen");
+        for s in ["", "-wal", "-shm"] {
+            if let Some(m) = file_mode(&format!("{path_s}{s}")) {
+                assert_eq!(m, 0o600, "{label}: reopen {s:?} {m:o}");
+            }
+        }
+        drop(l2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// QA behavioral test: after real writes, db/-wal/-shm are 0600 and a newly created
-    /// parent directory is 0700, under both umask 022 and umask 000. Reopening a 644
-    /// ledger tightens modes again and keeps the data.
+    /// umask(2) is process-wide and cargo runs tests on parallel threads, so the umask variants run
+    /// in a child process (this same test binary, one test, one thread). The parent's umask never
+    /// changes and no other test can see a modified umask.
     #[cfg(unix)]
     #[tokio::test]
     async fn qa_new_ledger_db_wal_shm_are_0600_after_writes() {
-        use std::os::unix::fs::PermissionsExt;
-        for umask in [0o022, 0o000] {
-            let _umask = UmaskGuard::set(umask);
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let dir = std::env::temp_dir().join(format!("janus-ledger-qa-{umask:o}-{}-{nanos}", std::process::id()));
-            let path = dir.join("nested").join("janus-ledger.sqlite");
-            let path_s = path.to_string_lossy().into_owned();
-            let l = Ledger::open(&path_s).await.unwrap();
-            l.burn_nonce("n1".into(), 4_000_000_000, 1_000).await.unwrap();
-            l.register_decree("d1".into(), vec![1, 2, 3]).await.unwrap();
-            let mut seen = vec![];
-            for s in ["", "-wal", "-shm", "-journal"] {
-                if let Some(m) = file_mode(&format!("{path_s}{s}")) {
-                    seen.push((s.to_string(), format!("{m:o}")));
-                    assert_eq!(m, 0o600, "umask {umask:o} file {s:?} mode {m:o}");
-                }
-            }
-            let parent = dir.join("nested");
-            let dm = file_mode(&parent.to_string_lossy()).unwrap();
-            assert_eq!(dm, 0o700, "umask {umask:o} new parent dir mode {dm:o}");
-            assert!(seen.iter().any(|(s, _)| s.is_empty()), "db file exists");
-            drop(l);
-            for s in ["", "-wal", "-shm"] {
-                let p = format!("{path_s}{s}");
-                if file_mode(&p).is_some() {
-                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-                }
-            }
-            let l2 = Ledger::open(&path_s).await.unwrap();
-            assert!(l2.nonce_used("n1".into()).await.unwrap(), "umask {umask:o}: data survived reopen");
-            for s in ["", "-wal", "-shm"] {
-                if let Some(m) = file_mode(&format!("{path_s}{s}")) {
-                    assert_eq!(m, 0o600, "umask {umask:o} reopen {s:?} {m:o}");
-                }
-            }
-            drop(l2);
-            let _ = std::fs::remove_dir_all(&dir);
+        extern "C" {
+            fn umask(mask: u32) -> u32;
         }
+        if let Ok(mask) = std::env::var(UMASK_CHILD_ENV) {
+            let m = u32::from_str_radix(&mask, 8).unwrap();
+            unsafe { umask(m) };
+            ledger_mode_behaviour(&format!("umask{mask}")).await;
+            return;
+        }
+        let me = std::env::current_exe().unwrap();
+        let name = format!("{}::qa_new_ledger_db_wal_shm_are_0600_after_writes", module_path!().split_once("::").unwrap().1);
+        for mask in ["022", "000"] {
+            let out = std::process::Command::new(&me)
+                .args([name.as_str(), "--exact", "--test-threads=1"])
+                .env(UMASK_CHILD_ENV, mask)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "umask {mask} child failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+            assert!(stdout.contains("1 passed"), "umask {mask}: child did not run the test:\n{stdout}");
+        }
+    }
+
+    #[test]
+    fn memory_and_file_uri_paths() {
+        assert!(is_memory_db(":memory:"));
+        assert!(is_memory_db("file:x?mode=memory&cache=shared"));
+        assert!(!is_memory_db("file:/tmp/x.sqlite"));
+        assert!(!is_memory_db("/tmp/x.sqlite"));
+        assert_eq!(ledger_fs_path(":memory:"), None);
+        assert_eq!(ledger_fs_path("file:x?mode=memory"), None);
+        assert_eq!(ledger_fs_path("/tmp/x.sqlite"), Some("/tmp/x.sqlite".into()));
+        assert_eq!(ledger_fs_path("file:/tmp/x.sqlite?mode=rwc"), Some("/tmp/x.sqlite".into()));
+        assert_eq!(ledger_fs_path("file:///tmp/x.sqlite"), Some("/tmp/x.sqlite".into()));
+        assert_eq!(ledger_fs_path("file://localhost/tmp/x.sqlite"), Some("/tmp/x.sqlite".into()));
+        assert_eq!(ledger_fs_path("file://otherhost/tmp/x.sqlite"), None);
+        assert_eq!(ledger_fs_path("file:/tmp/a%20b.sqlite"), None);
+    }
+
+    /// A `file:` URI ledger must be secured at its real path and must not leave a literal
+    /// `file:...` file in the working directory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_uri_ledger_is_secured_without_a_stray_file() {
+        let real = tmp_path("uri");
+        let uri = format!("file:{real}?mode=rwc");
+        let l = Ledger::open(&uri).await.unwrap();
+        l.burn_nonce("u1".into(), 4_000_000_000, 1_000).await.unwrap();
+        assert_eq!(file_mode(&real), Some(0o600));
+        drop(l);
+        let stray: Vec<_> = std::fs::read_dir(".")
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("file:"))
+            .collect();
+        assert!(stray.is_empty(), "stray file: file created: {stray:?}");
+        cleanup(&real);
     }
 
     #[tokio::test]
