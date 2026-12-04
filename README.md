@@ -1,13 +1,15 @@
 # Sovereign Nexus
 
-Non-custodial, three-tier agent payment system ("Sovereign Trinity") that buys data/services from
-other agents over an x402-style HTTP 402 handshake and settles **USDC on Arbitrum Sepolia (testnet
+A three-tier agent payment prototype ("Sovereign Trinity") designed for non-custodial purchases of
+data and services over an x402-style HTTP 402 handshake, with settlement targeting **USDC on Arbitrum Sepolia (testnet
 only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP.md`](docs/ZK-ROADMAP.md) (nothing implemented).
 
 > **Status:** development / bridge phase. Nothing has ever been sent or settled. `settlement_enabled = false`.
 > No private key exists anywhere in this repo.
 
-## The three tiers
+The design rule is simple: an agent can ask to spend. It does not get to approve itself.
+
+## Architecture
 
 | Tier | Folder | Language | Job |
 |---|---|---|---|
@@ -15,11 +17,10 @@ only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP
 | **IMPER** (The Command) — **also called HERMES** | `imper-command/` | Go | x402 handshake, seller negotiation under the four Directives, Mush data filter, builds `SettlementProposal`s for JANUS. Venice.ai ZK routing is a stub interface. |
 | **JANUS** (The Law) | `janus-vault/` | Rust | Strict W4Roman parser, **Symmetry Verification** including a **mandatory independent on-chain check**, then (only if enabled) signs a USDC `transfer` with the user's own key. |
 
-**IMPER and HERMES are the same tier.** Kyleigh renamed IMPER to HERMES ("Hermes IS imper now"); the
-brief's folder name `imper-command/` is kept. Config files and env vars still use the `hermes` /
-`HERMES_` names.
+**HERMES and IMPER name the same command tier.** The source directory remains
+`imper-command/`; configuration and environment variables use `hermes` / `HERMES_`.
 
-## Layout (brief: File Organization Checklist)
+## Repository structure
 
 ```
 sovereign-nexus/
@@ -51,8 +52,8 @@ sovereign-nexus/
 
 ## Critical path: Symmetry Verification (how the on-chain check is enforced)
 
-Kyleigh's priority: *"If a transaction reaches the settlement phase without an independent on-chain
-check in the Rust Vault, the entire security model fails."* JANUS enforces this with the type system:
+Settlement requires an independent on-chain check inside the Rust vault. JANUS enforces
+that boundary through the type system:
 
 1. `parser.rs` turns raw bytes into `ParsedDecree` / `ParsedProposal`. It rejects unknown fields,
    duplicate / out-of-order fields, non-canonical encodings, wrong lengths, unknown enums and oversize
@@ -74,8 +75,7 @@ check in the Rust Vault, the entire security model fails."* JANUS enforces this 
 
 There is no flag that skips the check. The USDC address is a constant, not config.
 
-**ethers-rs → alloy.** The brief says `settlement.rs` uses ethers-rs. ethers-rs is deprecated; this repo
-fulfils that requirement with **alloy**, its maintained successor from the same maintainers.
+**Settlement library:** the Rust implementation uses `alloy`.
 
 ## Safety defaults
 
@@ -104,7 +104,7 @@ ARB_SEPOLIA_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc ./test-suite/symmetry
 ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, USDC code size, decimals
 ```
 
-## Test results (2026-12-02, build box)
+## Recorded validation — December 2, 2026
 
 | Suite | Result |
 |---|---|
@@ -121,7 +121,7 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 
 `docker-compose.yml` and the three Dockerfiles are **untested** (Docker is not installed on the build box).
 
-## Still stubs / not built
+## Implementation boundaries
 
 - JANA intent classifier is keywords; SovereignL rules are a pass-through hook.
 - IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash, no TLS between tiers, IMPER does not yet send `ReportedChainState`.
@@ -131,7 +131,7 @@ ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain
 - `AlloySettler` (the code that would sign and send) has never run.
 - `lumina.proto` SL-X glyph state machine is a placeholder.
 
-## Open questions
+## Design decisions still open
 
 1. **SL-X glyphs / lumina.proto**: what the glyphs are, their states and transitions. The placeholder assumes glyph = decree lifecycle state.
 2. **W4Roman Decree fields**: confirm the field list in `nexus.proto` (asset vocabulary, whether JANA should always pin the merchant, decree expiry, whether `ReportedChainState` should be mandatory, versioning).
