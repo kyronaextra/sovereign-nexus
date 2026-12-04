@@ -1,138 +1,46 @@
 # Sovereign Nexus
 
-A three-tier agent payment prototype ("Sovereign Trinity") designed for non-custodial purchases of
-data and services over an x402-style HTTP 402 handshake, with settlement targeting **USDC on Arbitrum Sepolia (testnet
-only)**. Spec: [`docs/SPEC.md`](docs/SPEC.md) (v0.4). ZK plan: [`docs/ZK-ROADMAP.md`](docs/ZK-ROADMAP.md) (nothing implemented).
-
-> **Status:** development / bridge phase. Nothing has ever been sent or settled. `settlement_enabled = false`.
-> No private key exists anywhere in this repo.
-
-The design rule is simple: an agent can ask to spend. It does not get to approve itself.
+A prototype for letting software agents request purchases while a separate verifier controls whether settlement is allowed. The target is non-custodial USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
 
 ## Architecture
 
-| Tier | Folder | Language | Job |
-|---|---|---|---|
-| **JANA** (The Will) | `jana-brain/` | Python | Classifies intent (keyword stub + SovereignL hook) and compiles it into a **W4Roman Decree** (binary Protobuf). Registers the decree with JANUS **directly**, then hands it to IMPER. |
-| **IMPER** (The Command) — **also called HERMES** | `imper-command/` | Go | x402 handshake, seller negotiation under the four Directives, Mush data filter, builds `SettlementProposal`s for JANUS. Venice.ai ZK routing is a stub interface. |
-| **JANUS** (The Law) | `janus-vault/` | Rust | Strict W4Roman parser, **Symmetry Verification** including a **mandatory independent on-chain check**, then (only if enabled) signs a USDC `transfer` with the user's own key. |
+| Component | Language | Responsibility |
+| --- | --- | --- |
+| JANA | Python | Converts intent into a structured payment authorization |
+| HERMES / IMPER | Go | Negotiates with a seller and submits a proposed settlement |
+| JANUS | Rust | Validates authorization and independently checks chain state before settlement |
 
-**HERMES and IMPER name the same command tier.** The source directory remains
-`imper-command/`; configuration and environment variables use `hermes` / `HERMES_`.
+HERMES and IMPER name the same component; its folder remains `imper-command/`.
 
-## Repository structure
+A **W4Roman Decree** is the binary Protobuf authorization. **Symmetry Verification** checks that the proposal, registered authorization, configuration and independently read chain state agree. **Mush** names the command tier's data filter.
 
-```
-sovereign-nexus/
-├── .gitignore  README.md  docker-compose.yml  .env.example
-├── shared-proto/            # Module 4 — single source of truth for the binary molds
-│   ├── nexus.proto          #   W4Roman Decree messages (no free-text fields reach settlement)
-│   ├── lumina.proto         #   SL-X glyph state machine — PLACEHOLDER (open question)
-│   ├── generated/{python,go,rust}/   # compiled stubs (committed)
-│   ├── generate.sh          #   regenerates all three languages
-│   └── tools/rust-gen/      #   tiny tonic-build runner used by generate.sh
-├── janus-vault/             # Module 3 — Rust
-│   ├── Cargo.toml
-│   └── src/ main.rs  symmetry.rs  settlement.rs  parser.rs   (+ chain.rs config.rs ledger.rs vault.rs grpc.rs lumina.rs lib.rs)
-├── imper-command/           # Module 2 — Go (IMPER = HERMES)
-│   ├── cmd/main.go          #   x402 protocol server (gRPC Imper service)
-│   ├── internal/handshake.go  internal/routing.go   (+ config/ directives/ engine/ mush/ negotiator/ mockseller/)
-│   └── go.mod  go.sum
-├── jana-brain/              # Module 1 — Python (kept minimal on purpose)
-│   ├── src/main.py  src/w4roman_compiler.py
-│   ├── requirements.txt
-│   └── tests/intent_tests.py
-├── test-suite/              # Module 5 — stress tests
-│   ├── symmetry-tests/ lying_gateway_test.sh  mush_injection_test.sh  ghost_balance_test.sh  (+ lib/)
-│   ├── test_report_template.md
-│   └── reports/             #   per-run tables written by the scripts
-├── scripts/ run_all_tests.sh  e2e_local.sh
-└── docs/ SPEC.md  ZK-ROADMAP.md
-```
+## Engineering decisions
 
-## Critical path: Symmetry Verification (how the on-chain check is enforced)
+JANA registers authorizations directly with JANUS so the command tier cannot substitute its own. Strict decoding rejects malformed messages. The Rust settlement interface requires a verified value rather than accepting an unchecked proposal.
 
-Settlement requires an independent on-chain check inside the Rust vault. JANUS enforces
-that boundary through the type system:
+## Run validation
 
-1. `parser.rs` turns raw bytes into `ParsedDecree` / `ParsedProposal`. It rejects unknown fields,
-   duplicate / out-of-order fields, non-canonical encodings, wrong lengths, unknown enums and oversize
-   input. The same strict decoder is installed as the **gRPC codec** (`StrictCodec`), so no handler
-   ever sees a leniently decoded message.
-2. `symmetry.rs::verify` is the **only** constructor of `VerifiedDecree` (private fields, no
-   `Default`/`Clone`). It runs offline symmetry (proposal vs the decree JANA registered directly vs
-   JANUS config), then the **mandatory on-chain check over JANUS's own RPC**:
-   chain id = 421614 · token is exactly Circle USDC `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` and has
-   code · `decimals() == 6` · merchant is not a contract (unless allowlisted) · payer's live USDC balance ≥
-   amount · payer's ETH ≥ `min_gas_wei` · payer's nonce. Anything IMPER *reports* about the chain
-   (`ReportedChainState`) must match JANUS's own reads or the proposal is rejected (Ghost Balance).
-   Any RPC error or timeout fails **closed** with a typed `RejectionReason`.
-3. `settlement.rs::Settler::settle(v: VerifiedDecree)` is the only path to signing, and it consumes the
-   token (one verification → at most one transfer). It also refuses unless the signer's address **is**
-   the decree's payer (non-custodial) and pins the nonce JANUS observed.
-4. Two `compile_fail` doctests in `src/lib.rs` prove that code outside `symmetry.rs` cannot build a
-   `VerifiedDecree` (E0451) and that settlement cannot be called with a merely parsed proposal (E0308).
-
-There is no flag that skips the check. The USDC address is a constant, not config.
-
-**Settlement library:** the Rust implementation uses `alloy`.
-
-## Safety defaults
-
-- Testnet only: JANUS allows chain `421614`. `allow_mainnet = false`; Arbitrum One (42161) is refused at startup unless explicitly enabled.
-- `settlement_enabled = false`: every receipt is `not_sent`. JANUS also refuses to settle when its chain reader is a mock or unavailable.
-- Signer key only from the env var named by `signer_key_env` (default `JANUS_SIGNER_PRIVATE_KEY`); never logged (Debug redacted, tested). `.env.example` has placeholders only.
-- `not_sent` unless a real tx hash exists; `confirmed` only after a successful on-chain receipt.
-- The stress harness (`janus-vault check`) hard-wires a `DisabledSettler`: it cannot sign or send, even against a real RPC.
-
-## Setup
-
-Python 3.10+, Go 1.26+, Rust 1.88+. `protoc` is only needed to regenerate stubs (generated code is committed).
+Requirements: Python 3.10+, Go 1.26+ and Rust 1.88+.
 
 ```sh
-# regenerate stubs after editing a .proto (needs protoc, protoc-gen-go, protoc-gen-go-grpc, grpcio-tools)
-./shared-proto/generate.sh
-
 pip install -r jana-brain/requirements.txt
-./scripts/run_all_tests.sh        # every tier + every stress script + e2e smoke; nothing is sent
+./scripts/run_all_tests.sh
 ```
 
-Read-only against real Arbitrum Sepolia (nothing is ever sent):
+Generated Protobuf bindings are committed. Regenerate them only after schema changes; tool requirements and read-only RPC checks are in the [implementation guide](docs/IMPLEMENTATION_GUIDE.md).
 
-```sh
-ARB_SEPOLIA_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc ./test-suite/symmetry-tests/ghost_balance_test.sh
-ARB_SEPOLIA_RPC_URL=... ./janus-vault/target/debug/janus-vault probe     # chain id, USDC code size, decimals
-```
+## Current status
 
-## Recorded validation — December 2, 2026
+Settlement is disabled by default: `settlement_enabled = false`. No completed settlement is recorded in the project documentation. The signing implementation has not been exercised, and Docker builds remain untested.
 
-| Suite | Result |
-|---|---|
-| JANUS `cargo test` | **39 passed** (25 symmetry/on-chain, 10 parser, 2 ledger, 2 compile_fail doctests) |
-| IMPER/HERMES `go test ./...` | **25 passed** |
-| JANA `pytest` | **10 passed** |
-| `lying_gateway_test.sh` (mock chain) | **17/17 PASS** |
-| `mush_injection_test.sh` (mock chain) | **16/16 PASS** |
-| `ghost_balance_test.sh` (mock chain) | **9/9 PASS** |
-| Same scripts, real Arbitrum Sepolia, read-only | lying 13 PASS + 4 SKIP (mock-only states), mush 16 PASS, ghost 4 PASS + 5 SKIP |
-| `scripts/e2e_local.sh` | JANA→IMPER→mock seller→JANUS: `not_sent`, `symmetry_ok: true`, `onchain_checked: true`; Mush over gRPC refused (`PARSE_UNKNOWN_FIELD`) |
+Intent classification is keyword-based. Seller discovery and x402 handling are simplified; inter-service TLS and persistent ledger storage remain unfinished. Venice ZK routing is an interface only. Zero-knowledge proofs are not implemented.
 
-## Docker
+## Recorded validation
 
-`docker-compose.yml` and the three Dockerfiles are **untested** (Docker is not installed on the build box).
+The December 2, 2026 record lists 39 Rust tests, 25 Go tests and 10 Python tests passing, plus mock-chain stress tests and read-only RPC checks. These are historical results, not a fresh validation run. Full results and skipped cases are in the [implementation guide](docs/IMPLEMENTATION_GUIDE.md).
 
-## Implementation boundaries
+## Documentation
 
-- JANA intent classifier is keywords; SovereignL rules are a pass-through hook.
-- IMPER: static seller list (no P2P discovery), simplified x402 wire format, mock seller accepts any tx hash, no TLS between tiers, IMPER does not yet send `ReportedChainState`.
-- Venice.ai ZK routing: interface only (`routing.go`), returns `ErrZKRoutingNotImplemented`.
-- zk-STARKs, zkVM proof of JANUS, zkTLS: not started (`docs/ZK-ROADMAP.md`).
-- JANUS ledger (nonces, spend limits) is in memory.
-- `AlloySettler` (the code that would sign and send) has never run.
-- `lumina.proto` SL-X glyph state machine is a placeholder.
-
-## Design decisions still open
-
-1. **SL-X glyphs / lumina.proto**: what the glyphs are, their states and transitions. The placeholder assumes glyph = decree lifecycle state.
-2. **W4Roman Decree fields**: confirm the field list in `nexus.proto` (asset vocabulary, whether JANA should always pin the merchant, decree expiry, whether `ReportedChainState` should be mandatory, versioning).
-3. Proof type default (`two_part` 10%) and the 500 ms handshake timeout (carried over from v0.3).
+- [Implementation guide](docs/IMPLEMENTATION_GUIDE.md): source layout, verification sequence, defaults, tests and open decisions.
+- [Protocol specification](docs/SPEC.md).
+- [Zero-knowledge roadmap](docs/ZK-ROADMAP.md).
