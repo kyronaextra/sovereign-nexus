@@ -16,6 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY --from=build --chown=janus:janus /src/janus-vault/target/release/janus-vault /usr/local/bin/janus-vault
 COPY --chown=janus:janus janus-vault/config ./config
+# Default ledger path is data/janus-ledger.sqlite (relative to /app). The directory must be
+# writable by the non-root user; compose mounts a named volume here.
+RUN mkdir -p /app/data && chown -R janus:janus /app
 USER janus
+VOLUME ["/app/data"]
 EXPOSE 57052
 CMD ["janus-vault", "serve"]

@@ -17,12 +17,14 @@ services:
       JANUS_SIGNER_PRIVATE_KEY: ${JANUS_SIGNER_PRIVATE_KEY:-}
       ARB_SEPOLIA_RPC_URL: ${ARB_SEPOLIA_RPC_URL:-}
       JANUS_SETTLEMENT_ENABLED: ${JANUS_SETTLEMENT_ENABLED:-false}
-      JANUS_DB_PATH: ${JANUS_DB_PATH:-}
+      JANUS_DB_PATH: ${JANUS_DB_PATH:-/app/data/janus-ledger.sqlite}
       JANUS_LISTEN_ADDR: 0.0.0.0:57052
       # Plaintext on the private compose network only (the host port below is loopback-bound).
       # Outside compose, configure tls_cert_path/tls_key_path/tls_client_ca_path instead.
       JANUS_ALLOW_INSECURE_LISTEN: "true"
       RUST_LOG: info
+    volumes:
+      - janus-ledger:/app/data
     ports: ["127.0.0.1:57052:57052"]
 
   mockseller:
@@ -64,3 +66,6 @@ services:
       NEXUS_ALLOW_INSECURE: "true"
     depends_on: [imper, janus]
     profiles: ["cli"]
+
+volumes:
+  janus-ledger:
