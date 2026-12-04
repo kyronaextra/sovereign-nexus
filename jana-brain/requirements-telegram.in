@@ -1,0 +1,10 @@
+# INPUT for the hashed lock in requirements-telegram.txt (runtime + Telegram bot + dev/test tools).
+# Regenerate: uv pip compile requirements-telegram.in --universal --python-version 3.11 --generate-hashes -o requirements-telegram.txt
+-r requirements.in
+# dev / tests / regenerating stubs
+grpcio-tools>=1.66
+pytest>=8
+# Only needed for the Telegram bot (jana-brain/src/telegram_bot). The JANA brain itself needs requirements.txt only.
+python-telegram-bot>=22,<23
+segno>=1.6          # pure-Python QR codes (PNG for the chat, bit matrix for the Mini App)
+pycryptodome>=3.20    # EIP-55 checksums for seller wallets

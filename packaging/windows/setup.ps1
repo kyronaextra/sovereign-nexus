@@ -41,7 +41,7 @@ if (-not (Test-Path $VenvPy)) {
 # 4. packages
 Write-Host "Installing Python packages (needs internet, takes a minute) ..."
 & $VenvPy -m pip install --disable-pip-version-check --upgrade pip | Out-Null
-& $VenvPy -m pip install --disable-pip-version-check -r (Join-Path $Root 'requirements-windows.txt')
+& $VenvPy -m pip install --disable-pip-version-check --require-hashes -r (Join-Path $Root 'requirements-windows.txt')
 if ($LASTEXITCODE -ne 0) { Write-Host "pip install failed. Check your internet connection and try again." -ForegroundColor Red; exit 1 }
 
 # 5. import check (does not need any key)

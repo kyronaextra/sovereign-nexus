@@ -1,0 +1,4 @@
+# INPUT for the hashed lock in requirements.txt. Edit this file, then regenerate (see docs/OPERATIONS.md "Python lockfiles"):
+#   uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
+grpcio>=1.66
+protobuf>=5.28

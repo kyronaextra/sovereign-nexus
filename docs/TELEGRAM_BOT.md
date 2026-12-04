@@ -51,7 +51,7 @@ and is skipped even if present in the process env.
 ## 3. Run it
 
 ```sh
-pip install -r jana-brain/requirements.txt -r jana-brain/requirements-telegram.txt
+pip install --require-hashes -r jana-brain/requirements-telegram.txt   # hashed lock; includes the runtime deps
 scripts/telegram_bot.sh start     # JANUS (read-only RPC, settlement off) + IMPER/HERMES + the bot, in the background
 scripts/telegram_bot.sh status
 scripts/telegram_bot.sh check     # getMe only: prints @username, never the token

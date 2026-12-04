@@ -1,0 +1,8 @@
+# INPUT for the hashed lock in requirements-windows.txt (runtime only, no test/dev tools). Python 3.11 or newer.
+# Regenerate: uv pip compile requirements-windows.in --universal --python-version 3.11 --generate-hashes -o requirements-windows.txt
+python-telegram-bot>=22,<23
+segno>=1.6
+pycryptodome>=3.20
+grpcio>=1.66
+protobuf>=5.28
+tzdata            # Windows has no system timezone database; the bot prints Pacific Time

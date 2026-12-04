@@ -39,7 +39,7 @@ sovereign-nexus/
 │   └── go.mod  go.sum
 ├── jana-brain/              # Module 1 — Python (kept minimal on purpose)
 │   ├── src/main.py  src/w4roman_compiler.py
-│   ├── requirements.txt
+│   ├── requirements.in / requirements.txt   (input / hashed lock)
 │   └── tests/intent_tests.py
 ├── test-suite/              # Module 5 — stress tests
 │   ├── symmetry-tests/ lying_gateway_test.sh  mush_injection_test.sh  ghost_balance_test.sh  (+ lib/)
@@ -138,7 +138,7 @@ Python 3.10+, Go 1.26+, Rust 1.88+. `protoc` is only needed to regenerate stubs 
 # regenerate stubs after editing a .proto (needs protoc, protoc-gen-go, protoc-gen-go-grpc, grpcio-tools)
 ./shared-proto/generate.sh
 
-pip install -r jana-brain/requirements.txt
+pip install --require-hashes -r jana-brain/requirements.txt
 ./scripts/run_all_tests.sh        # every tier + every stress script + e2e smoke; nothing is sent
 ```
 

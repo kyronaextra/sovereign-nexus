@@ -133,3 +133,17 @@ To add another token (testnet only):
 4. Check read-only: `janus-vault probe` reports code and decimals for every listed token, and an
    EIP-712 domain match for every EIP-3009 token.
 Remove the entry and restart to revoke a token; nothing else changes.
+
+## Python lockfiles (hashed)
+`jana-brain/requirements.txt`, `jana-brain/requirements-telegram.txt` and `packaging/windows/requirements-windows.txt` are
+generated, fully pinned lockfiles with sha256 hashes (every transitive dependency). Install them with `--require-hashes`
+(the Dockerfile and `setup.ps1` already do), so a tampered or unexpected package file is refused. Edit the matching
+`*.in` input, then regenerate (uv; `--universal` makes one lock that works on Linux, macOS and Windows):
+
+    cd jana-brain
+    uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
+    uv pip compile requirements-telegram.in --universal --python-version 3.11 --generate-hashes -c requirements.txt -o requirements-telegram.txt
+    cd ../packaging/windows
+    uv pip compile requirements-windows.in --universal --python-version 3.11 --generate-hashes -o requirements-windows.txt
+
+Review the diff, run `pip-audit -r jana-brain/requirements-telegram.txt`, and run the tests before committing.
