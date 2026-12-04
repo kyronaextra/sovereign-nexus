@@ -5,14 +5,19 @@
 # Testnet only. JANUS starts verify-only (settlement_enabled = false). Without ARB_SEPOLIA_RPC_URL,
 # JANUS rejects every proposal with ONCHAIN_RPC_UNAVAILABLE (fail closed).
 #
-#   cp .env.example .env
+#   cp .env.example .env     (compose reads .env only to fill the ${VAR} values below; it is NOT
+#                             passed wholesale to containers. Each service gets only what it needs.)
 #   docker compose up --build janus imper mockseller
 #   docker compose run --rm jana "buy traffic data under 0.10 USDC"
 services:
   janus:
     build: { context: ., dockerfile: janus-vault/Dockerfile }
-    env_file: .env
+    # ONLY JANUS receives the signer key and the RPC URL. Do not add env_file here or to any other service.
     environment:
+      JANUS_SIGNER_PRIVATE_KEY: ${JANUS_SIGNER_PRIVATE_KEY:-}
+      ARB_SEPOLIA_RPC_URL: ${ARB_SEPOLIA_RPC_URL:-}
+      JANUS_SETTLEMENT_ENABLED: ${JANUS_SETTLEMENT_ENABLED:-false}
+      JANUS_DB_PATH: ${JANUS_DB_PATH:-}
       JANUS_LISTEN_ADDR: 0.0.0.0:50052
       # Plaintext on the private compose network only (the host port below is loopback-bound).
       # Outside compose, configure tls_cert_path/tls_key_path/tls_client_ca_path instead.
@@ -23,16 +28,22 @@ services:
   mockseller:
     build: { context: ., dockerfile: imper-command/Dockerfile }
     entrypoint: ["/usr/local/bin/mockseller"]
-    env_file: .env
+    # No secrets: the mock seller only needs a public pay-to address and a price.
     environment:
+      MOCK_SELLER_PAY_TO: ${MOCK_SELLER_PAY_TO:-}
+      MOCK_SELLER_PRICE_UNITS: ${MOCK_SELLER_PRICE_UNITS:-80000}
       MOCK_SELLER_ADDR: 0.0.0.0:8402
     ports: ["127.0.0.1:8402:8402"]
 
   imper:
     build: { context: ., dockerfile: imper-command/Dockerfile }
     command: ["-config", "config/hermes.json"]
-    env_file: .env
+    # No signer key and no Telegram/Venice tokens. PRICES_ARB_ONE_RPC_URL is the optional read-only Arbitrum One
+    # price-feed endpoint (use a public one, or accept that a key-bearing URL is visible to IMPER only).
     environment:
+      HERMES_HANDSHAKE_TIMEOUT_MS: ${HERMES_HANDSHAKE_TIMEOUT_MS:-}
+      HERMES_PRICES_ADDR: ${HERMES_PRICES_ADDR:-}
+      PRICES_ARB_ONE_RPC_URL: ${PRICES_ARB_ONE_RPC_URL:-}
       HERMES_LISTEN_ADDR: 0.0.0.0:50051
       JANUS_ADDR: janus:50052
       # Plaintext to JANUS on the private compose network only (set tls.* in hermes.json otherwise).
@@ -42,8 +53,11 @@ services:
 
   jana:
     build: { context: ., dockerfile: jana-brain/Dockerfile }
-    env_file: .env
+    # No signer key, no RPC URL. Public values only.
     environment:
+      JANA_PAYER_ADDRESS: ${JANA_PAYER_ADDRESS:-}
+      JANA_TOKEN_SYMBOL: ${JANA_TOKEN_SYMBOL:-}
+      USDC_CONTRACT_ADDRESS: ${USDC_CONTRACT_ADDRESS:-}
       IMPER_ADDR: imper:50051
       JANUS_ADDR: janus:50052
       # Plaintext on the private compose network only (set NEXUS_CA_CERT etc. otherwise).
