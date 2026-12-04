@@ -300,10 +300,80 @@ fn part_token(tx: &rusqlite::Transaction, intent: &str, part: u32) -> LedgerResu
     Ok(token_key(&v.unwrap_or_default()))
 }
 
+fn is_memory_db(path: &str) -> bool {
+    path == ":memory:" || path.starts_with("file:") && path.contains("mode=memory")
+}
+
+fn chmod_0600(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(path)?.permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(path, perms)?;
+    }
+    let _ = path;
+    Ok(())
+}
+
+fn chmod_ledger_sidecars(path: &str) -> LedgerResult<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let p = std::path::PathBuf::from(format!("{path}{suffix}"));
+        if p.exists() {
+            chmod_0600(&p).map_err(|e| LedgerError::from_msg(format!("chmod 0600 {}: {e}", p.display())))?;
+        }
+    }
+    Ok(())
+}
+
+/// Create a new ledger file as mode 0600 if it does not exist, and tighten
+/// permissions on the db plus SQLite sidecars. Existing parent directories are
+/// left alone (they may hold other files). `:memory:` is a no-op.
+fn secure_ledger_files(path: &str) -> LedgerResult<()> {
+    if is_memory_db(path) {
+        return Ok(());
+    }
+    let p = std::path::Path::new(path);
+    if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if !dir.exists() {
+            std::fs::create_dir_all(dir).map_err(|e| LedgerError::from_msg(e.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+    if !p.exists() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(p)
+                .map_err(|e| LedgerError::from_msg(e.to_string()))?;
+        }
+        #[cfg(not(unix))]
+        {
+            let _f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(p)
+                .map_err(|e| LedgerError::from_msg(e.to_string()))?;
+        }
+    }
+    chmod_ledger_sidecars(path)
+}
+
 fn open_conn(path: &str) -> LedgerResult<Connection> {
+    secure_ledger_files(path)?;
     let mut conn = Connection::open(path)?;
     migrate(&mut conn)?;
     upgrade(&conn)?;
+    // SQLite may have just created -wal/-shm with the process umask (often 0644).
+    let _ = chmod_ledger_sidecars(path);
     Ok(conn)
 }
 
@@ -790,6 +860,40 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path}{suffix}"));
         }
+    }
+
+    #[cfg(unix)]
+    fn file_mode(path: &str) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[tokio::test]
+    async fn ledger_files_are_mode_0600() {
+        let path = tmp_path("perms");
+        let l = Ledger::open(&path).await.unwrap();
+        #[cfg(unix)]
+        {
+            assert_eq!(file_mode(&path), 0o600, "db");
+            for suffix in ["-wal", "-shm"] {
+                let p = format!("{path}{suffix}");
+                if std::path::Path::new(&p).exists() {
+                    assert_eq!(file_mode(&p), 0o600, "{p}");
+                }
+            }
+        }
+        drop(l);
+        // An existing world-readable file must be tightened on reopen.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(file_mode(&path), 0o644);
+            let l2 = Ledger::open(&path).await.unwrap();
+            assert_eq!(file_mode(&path), 0o600, "reopen tightened db");
+            drop(l2);
+        }
+        cleanup(&path);
     }
 
     #[tokio::test]
