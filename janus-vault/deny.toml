@@ -12,7 +12,10 @@
 yanked = "warn"
 unmaintained = "workspace"
 unsound = "workspace"
-ignore = []
+ignore = [
+    # 2026-12-05: crypto-bigint 0.5.5 timing variability; fix needs 0.7.9+ but elliptic-curve 0.13.8 pins ^0.5. Upgrading the JANUS crypto stack is a safety decision for Kyleigh; tracking: BB-37/HoS herdrdev review.
+    "RUSTSEC-2026-0387",
+]
 
 [licenses]
 confidence-threshold = 0.8
