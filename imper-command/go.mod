@@ -1,6 +1,6 @@
 module github.com/kyronaextra/sovereign-nexus/imper-command
 
-go 1.26.0
+go 1.27.4
 
 require (
 	github.com/kyronaextra/sovereign-nexus/shared-proto/generated/go v0.0.0
