@@ -1,0 +1,69 @@
+# Minimal CI for Sovereign Nexus on main.
+# Pins every GitHub Action to a full commit SHA (looked up with git ls-remote on 2026-12-05).
+# Settlement stays off; this only runs unit tests plus govulncheck and cargo-deny.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  go:
+    name: IMPER (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 1.27.4 is the fix for GO-2026-6859 (net/http MaxBytesReader). The module
+      # minimum in imper-command/go.mod stays 1.26.0; this does not change that file.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: imper-command/go.sum
+      - name: go test
+        working-directory: imper-command
+        run: go test -count=1 ./...
+      - name: Install govulncheck v1.10.0
+        # go install verifies module hashes through the Go checksum database.
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: govulncheck
+        working-directory: imper-command
+        run: govulncheck ./...
+
+  rust:
+    name: JANUS (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # dtolnay/rust-toolchain@master as of 2026-12-05 (df2a88e9).
+      # 1.100.1 is the toolchain used for the local cargo test run on this branch.
+      # janus-vault/Cargo.toml rust-version remains 1.88.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+      - name: cargo test
+        working-directory: janus-vault
+        run: cargo test --locked
+      - name: cargo-deny
+        # EmbarkStudios/cargo-deny-action@v2.1.5; image bundles cargo-deny 0.22.2
+        # -W unmaintained: chrono 0.4.45 is flagged by RUSTSEC-2026-0543 (no safe
+        # upgrade). Vulnerabilities stay denied.
+        uses: EmbarkStudios/cargo-deny-action@bf6969bd3a28ab1842040f7b8c52369e73543eba # v2.1.5
+        with:
+          manifest-path: janus-vault/Cargo.toml
+          command: check
+          arguments: --all-features
+          command-arguments: -W unmaintained

@@ -1,0 +1,55 @@
+# cargo-deny config for JANUS (janus-vault).
+# Written for cargo-deny 0.22.x (the version bundled in EmbarkStudios/cargo-deny-action@v2.1.5).
+# In 0.16+ there is no advisories.vulnerability key: known RustSec vulnerabilities are always
+# treated as errors (denied). yanked/unmaintained are set separately.
+
+[advisories]
+# Vulnerabilities: deny (cargo-deny default; cannot be lowered).
+# As of this branch, RUSTSEC-2026-0387 (crypto-bigint 0.5.5, timing variability)
+# is present in Cargo.lock and will fail this check until the pin is upgraded.
+# Unmaintained is a filter here; the workflow passes -W unmaintained because
+# chrono 0.4.45 is a direct dep with no safe upgrade (RUSTSEC-2026-0543).
+yanked = "warn"
+unmaintained = "workspace"
+unsound = "workspace"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+# Common OSI / widely used permissive licenses. Unused entries are allowed so the
+# list can stay broad without failing CI.
+unused-allowed-license = "allow"
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "0BSD",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "MPL-2.0",
+    "OpenSSL",
+    "NCSA",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+]
+
+# janus-vault itself is UNLICENSED / publish = false.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "warn"
+highlight = "all"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
