@@ -10,9 +10,11 @@ JANA compiles the request into a bounded authorization. HERMES negotiates with t
 
 **The agent's confidence is not a payment credential.**
 
+Three services. Separate responsibilities. Yes, the mythology is intentional.
+
 > **Development prototype.** Settlement is disabled by default. The repository documents verification tests and read-only chain checks, but no completed settlement. The signing path exists and has not been exercised in the recorded validation.
 
-## Architecture
+## Architecture · nobody approves their own homework
 
 The component negotiating a purchase should not also get to decide that its own payment request is valid. Sovereign Nexus separates intent, negotiation, and verification so JANUS can compare a proposal against the original authorization and its own chain reads.
 
@@ -33,7 +35,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 5. A valid proposal reaches the settlement interface. With the default configuration, the result is `not_sent`; no transaction is broadcast.
 6. In the implemented settlement-enabled flow, HERMES requests delivery after confirmation, checks the seller's hash commitment, and applies the **Mush** data filter. This live payment-and-delivery path remains unvalidated.
 
-## Implemented
+## What's actually in the repo
 
 - **Structured intent:** keyword classification and a SovereignL policy hook; requests compile into a closed Protobuf vocabulary with integer USDC base units.
 - **Strict decoding:** rejection of unknown, duplicate, out-of-order, malformed, and oversized fields at the JANUS parsing boundary.
@@ -118,7 +120,7 @@ python jana-brain/src/main.py "buy traffic data under 0.10 USDC" --dry-run
 
 This prints the encoded decree and byte count. The payer above is a public fixture address. No private key, RPC connection, or transfer is needed.
 
-## Validation record
+## Show me the tests
 
 The [implementation guide](docs/IMPLEMENTATION_GUIDE.md#recorded-validation--december-2-2026) records **39 Rust, 25 Go, and 10 Python tests passing** on December 2, 2026, alongside mock-chain stress tests, read-only Arbitrum Sepolia checks, and a local smoke test.
 
@@ -134,11 +136,17 @@ Those are historical results, not a fresh test run or evidence of live settlemen
 
 ## Direction & collaboration
 
-I'm building toward a payment layer where agents can buy data and services within explicit limits, with verification enforced outside the negotiating agent. The next proof point is a reproducible end-to-end testnet payment and delivery flow.
+I'm building JANA because “the agent said it was fine” is a deeply unserious payment policy. I want agents to buy data and services within explicit limits, with verification enforced outside the negotiating agent. The next proof point is a reproducible end-to-end testnet payment and delivery flow.
+
+I'm 23, nosy about infrastructure, and very interested in who actually gets to say yes when software wants to spend your money.
 
 I'm interested in technical collaborators, integration partners, and early backers who understand the work between a prototype and infrastructure people can trust. Useful conversations start with the protocol, the failure modes, and what it takes to reach the next milestone.
 
-I'm sharing the work in good faith so the design can be inspected and challenged. Future releases and hosted tools may have selective access. I intend to keep some things worth gatekeeping.
+I'm sharing this work in good faith: the architecture, the experiments, the limitations, and enough detail to question what I've built. If you find a bug, bring the reproduction. If you disagree with a design choice, bring the reasoning. I like a useful argument.
+
+And yes, I will be gatekeeping later. Future releases, hosted tools, and access may be more selective. Sharing my process today is not a promise to publish every next move.
+
+For now: read the code, ask good questions, and please distinguish a passing test from a working payment network. I do.
 
 ## Reference
 
