@@ -107,7 +107,12 @@ def main(argv=None) -> int:
     ap.add_argument("--imper", default=os.environ.get("IMPER_ADDR", os.environ.get("HERMES_ADDR", "127.0.0.1:50051")))
     ap.add_argument("--janus", default=os.environ.get("JANUS_ADDR", "127.0.0.1:50052"))
     ap.add_argument("--dry-run", action="store_true", help="classify and print the decree only")
+    ap.add_argument("--knowledge", choices=["quantum"], help="read-only quantum reference notes; never submits payments")
     a = ap.parse_args(argv)
+    if a.knowledge == "quantum":
+        from quantum_knowledge import answer
+        print(json.dumps(answer(a.query), indent=2))
+        return 0
     c = IntentClassifier().classify(a.query)
     try:
         decree = w4.compile_decree(c)
