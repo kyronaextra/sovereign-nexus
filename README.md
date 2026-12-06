@@ -1,26 +1,18 @@
 # JANAX402 · Sovereign Nexus
 
-**She can ask to spend. She still has to pass verification.**
+**Bounded authorization and independent verification for agent payments.**
 
-I'm building JANA because “the agent said it was fine” is a deeply unserious payment policy.
+An agent can negotiate a purchase. Whether it gets to spend is a separate decision.
 
-Sovereign Nexus is the payment-engine prototype behind JANAX402. JANA forms the intent, HERMES negotiates, and JANUS checks the proposal against the original authorization and independent chain reads. Three services. Separate responsibilities. Yes, the mythology is intentional.
+Sovereign Nexus is the payment-engine prototype behind JANAX402: Python for intent, Go for negotiation, and Rust for verification. It targets user-controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
 
-The target is user-controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange. The repo includes the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial tests, and the JANAX402 website.
+JANA compiles the request into a bounded authorization. HERMES negotiates with the seller. JANUS checks the proposal against the original authorization, policy, and independent chain reads before it can reach settlement.
 
-## A note from the girl building it
-
-I'm 23, nosy about infrastructure, and very interested in who actually gets to say yes when software wants to spend your money.
-
-I'm sharing this work in good faith: the architecture, the experiments, the limitations, and enough detail to question what I've built. If you find a bug, bring the reproduction. If you disagree with a design choice, bring the reasoning. I like a useful argument.
-
-And yes, I will be gatekeeping later. Future releases, tools, and access may be more selective. Sharing my process today is not a promise to publish every next move.
-
-For now: read the code, ask good questions, and please distinguish a passing test from a working payment network. I do.
+**The agent's confidence is not a payment credential.**
 
 > **Development prototype.** Settlement is disabled by default. The repository documents verification tests and read-only chain checks, but no completed settlement. The signing path exists and has not been exercised in the recorded validation.
 
-## Why three tiers? Nobody gets to approve their own homework.
+## Architecture
 
 The component negotiating a purchase should not also get to decide that its own payment request is valid. Sovereign Nexus separates intent, negotiation, and verification so JANUS can compare a proposal against the original authorization and its own chain reads.
 
@@ -32,7 +24,7 @@ The component negotiating a purchase should not also get to decide that its own 
 
 HERMES and IMPER refer to the same service. Its directory and Protobuf service names still use `imper`.
 
-### How a purchase is supposed to clear
+### Authorization to settlement
 
 1. JANA converts a request such as “buy traffic data under 0.10 USDC” into a **W4Roman Decree**: a binary Protobuf message with a budget, expiry, payer, chain, token, and asset category.
 2. JANA registers the decree directly with JANUS, then passes it to HERMES.
@@ -41,7 +33,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 5. A valid proposal reaches the settlement interface. With the default configuration, the result is `not_sent`; no transaction is broadcast.
 6. In the implemented settlement-enabled flow, HERMES requests delivery after confirmation, checks the seller's hash commitment, and applies the **Mush** data filter. This live payment-and-delivery path remains unvalidated.
 
-## What's actually in the repo
+## Implemented
 
 - **Structured intent:** keyword classification and a SovereignL policy hook; requests compile into a closed Protobuf vocabulary with integer USDC base units.
 - **Strict decoding:** rejection of unknown, duplicate, out-of-order, malformed, and oversized fields at the JANUS parsing boundary.
@@ -53,7 +45,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 
 These controls are prototype mechanisms, not a completed security audit. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
 
-## The unfinished parts, with receipts
+## Current constraints
 
 | Area | Current state |
 | --- | --- |
@@ -126,13 +118,13 @@ python jana-brain/src/main.py "buy traffic data under 0.10 USDC" --dry-run
 
 This prints the encoded decree and byte count. The payer above is a public fixture address. No private key, RPC connection, or transfer is needed.
 
-## Show me the tests
+## Validation record
 
 The [implementation guide](docs/IMPLEMENTATION_GUIDE.md#recorded-validation--december-2-2026) records **39 Rust, 25 Go, and 10 Python tests passing** on December 2, 2026, alongside mock-chain stress tests, read-only Arbitrum Sepolia checks, and a local smoke test.
 
 Those are historical results, not a fresh test run or evidence of live settlement. Scenario reports, including skipped cases, are in [test-suite/reports/](test-suite/reports/).
 
-## What I'm working toward
+## Next milestones
 
 1. Authenticate service callers and secure decree registration.
 2. Persist authorizations, replay protection, and spend accounting across restarts.
@@ -140,7 +132,15 @@ Those are historical results, not a fresh test run or evidence of live settlemen
 4. Establish x402 interoperability with real sellers and explicit protocol-version tests.
 5. Implement and evaluate the proof work separately from the core verification path.
 
-## Read the fine print
+## Direction & collaboration
+
+I'm building toward a payment layer where agents can buy data and services within explicit limits, with verification enforced outside the negotiating agent. The next proof point is a reproducible end-to-end testnet payment and delivery flow.
+
+I'm interested in technical collaborators, integration partners, and early backers who understand the work between a prototype and infrastructure people can trust. Useful conversations start with the protocol, the failure modes, and what it takes to reach the next milestone.
+
+I'm sharing the work in good faith so the design can be inspected and challenged. Future releases and hosted tools may have selective access. I intend to keep some things worth gatekeeping.
+
+## Reference
 
 - [Implementation guide](docs/IMPLEMENTATION_GUIDE.md) — source layout, verification checks, defaults, and recorded results.
 - [Protocol specification](docs/SPEC.md) — message contracts and system design.
