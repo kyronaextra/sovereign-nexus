@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "reviewed_on": "2026-12-06",
+  "topics": [
+    {
+      "id": "fundamentals",
+      "terms": [
+        "quantum",
+        "qubit",
+        "qubits",
+        "superposition",
+        "measurement",
+        "amplitude",
+        "interference"
+      ],
+      "text": "A pure qubit state is alpha|0> + beta|1>, with |alpha|^2 + |beta|^2 = 1. Measurement in the computational basis yields 0 or 1 with those probabilities. Relative phases affect interference; superposition does not let you read every possible answer at once.",
+      "sources": [
+        "https://quantum.cloud.ibm.com/learning/en/courses/utility-scale-quantum-computing/bits-gates-and-circuits"
+      ]
+    },
+    {
+      "id": "entanglement",
+      "terms": [
+        "entanglement",
+        "entangled",
+        "bell",
+        "cnot"
+      ],
+      "text": "Entangled joint states cannot be written as a product of individual pure states. Starting from |00>, apply H to the first qubit then CNOT from the first to the second to prepare (|00> + |11>)/sqrt(2). Ideal computational-basis measurements give 00 and 11 with equal probability. Correlation alone in one basis is not proof of entanglement.",
+      "sources": [
+        "https://quantum.cloud.ibm.com/learning/en/courses/utility-scale-quantum-computing/bits-gates-and-circuits"
+      ]
+    },
+    {
+      "id": "circuits",
+      "terms": [
+        "circuit",
+        "circuits",
+        "gate",
+        "gates",
+        "hadamard",
+        "qiskit"
+      ],
+      "text": "Quantum circuits describe state preparation, gates, and measurements. H creates equal-amplitude superpositions from basis states; X swaps |0> and |1>. Circuit results depend on the input state, gate order, and measurement basis. A classical simulation is not execution on quantum hardware.",
+      "sources": [
+        "https://quantum.cloud.ibm.com/learning/en/courses/utility-scale-quantum-computing/bits-gates-and-circuits"
+      ]
+    },
+    {
+      "id": "grover",
+      "terms": [
+        "grover",
+        "search",
+        "speedup"
+      ],
+      "text": "Grover search uses amplitude amplification to find a marked item among N candidates in O(sqrt(N)) oracle queries for a single marked item. This is a quadratic query speedup. Oracle construction, data loading, circuit depth, and error correction affect actual cost; it is not a blanket speedup for all computing.",
+      "sources": [
+        "https://quantum.cloud.ibm.com/learning/en/modules/computer-science/grovers"
+      ]
+    },
+    {
+      "id": "post_quantum",
+      "terms": [
+        "cryptography",
+        "encryption",
+        "signature",
+        "signatures",
+        "pqc",
+        "post quantum",
+        "post-quantum",
+        "ml-kem",
+        "ml-dsa",
+        "slh-dsa",
+        "fips"
+      ],
+      "text": "Post-quantum cryptography uses classical algorithms designed to resist quantum attacks. NIST FIPS 203 specifies ML-KEM for key establishment; FIPS 204 specifies ML-DSA signatures; FIPS 205 specifies SLH-DSA signatures. A KEM is not a signature scheme. Knowing these standards does not make Sovereign Nexus quantum-resistant; an implementation and its complete protocol need separate review.",
+      "sources": [
+        "https://csrc.nist.gov/News/2024/postquantum-cryptography-fips-approved/"
+      ]
+    },
+    {
+      "id": "claim_review",
+      "terms": [
+        "advantage",
+        "claim",
+        "claims",
+        "benchmark",
+        "benchmarks",
+        "quantum knowledgeable"
+      ],
+      "text": "To evaluate a quantum advantage claim, identify the exact task, strongest classical baseline, hardware or simulator, qubit count, noise assumptions, accuracy, total runtime, and reproducible evidence. Separate theoretical query complexity from measured end-to-end performance. This reference mode cannot verify current hardware records or new papers.",
+      "sources": [
+        "https://quantum.cloud.ibm.com/learning/en/modules/computer-science/grovers"
+      ]
+    }
+  ]
+}
