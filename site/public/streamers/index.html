@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Pay for access to a JanaX402 markets overlay for streams. Testnet demo. JanaX402 does not hold bets or funds.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <title>For streamers · JanaX402</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="banner">
+    <p>Testnet demo on Arbitrum Sepolia. Pay for access to the tool. Not a bet. Not a deposit. Not financial advice.</p>
+  </div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="">
+      <span class="brand-name">JanaX402</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/#what">What</a>
+      <a href="/#how">How</a>
+      <a href="/markets/" data-nav="/markets">Markets</a>
+      <a href="/streamers/" data-nav="/streamers">Streamers</a>
+      <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="/#what">What</a>
+        <a href="/#how">How</a>
+        <a href="/markets/" data-nav="/markets">Markets</a>
+        <a href="/streamers/" data-nav="/streamers">Streamers</a>
+        <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+      </nav>
+    </details>
+  </header>
+  <main id="content" class="wrap">
+    <header class="page-hero">
+      <p class="eyebrow">Companion tool · not a book</p>
+      <h1>A markets overlay for the stream.</h1>
+      <p class="lede">Streamers and viewers pay for access to the tool: a browser-source dashboard of public Polymarket probabilities and Coinbase prices, beside Twitch, Kick, YouTube, or any other platform. JanaX402 never holds anyone’s bets or funds.</p>
+    </header>
+
+    <section class="section" id="overlay-setup">
+      <h2>OBS browser source</h2>
+      <p>The overlay page has a transparent background, a short ticker, and a few probability lines. Add it in OBS as a Browser source. Suggested size: 640 × 280. Leave the page background transparent. Do not add custom CSS unless you want to restyle it.</p>
+      <ol>
+        <li>In OBS, add a Browser source.</li>
+        <li>Paste the URL from the builder below.</li>
+        <li>Set width 640 and height 280, or taller if you show more rows.</li>
+        <li>Check “Shutdown source when not visible” if you want it to rest off-camera.</li>
+      </ol>
+      <div class="panel">
+        <h3>Build an overlay URL</h3>
+        <p class="tiny">This stays in your browser. It does not send a name, a wallet, or a payment.</p>
+        <div class="controls">
+          <label class="field">Coinbase pairs
+            <input id="pairs" value="BTC-USD,ETH-USD" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">Polymarket event slugs, optional
+            <input id="market-slugs" placeholder="comma-separated slugs" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">Rows
+            <select id="limit">
+              <option>2</option>
+              <option selected>3</option>
+              <option>4</option>
+            </select>
+          </label>
+          <label class="field">Theme
+            <select id="theme">
+              <option value="dark" selected>Dark cards</option>
+              <option value="clear">Clear, shadowed text</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">URL for OBS
+          <input id="overlay-url" readonly>
+        </label>
+        <div class="row-actions">
+          <button type="button" class="button" id="copy-overlay">Copy OBS URL</button>
+          <button type="button" class="button secondary" id="open-preview">Open preview</button>
+        </div>
+        <p class="tiny">Preview adds a checkerboard so you can see the transparency. The copied OBS URL does not include that checkerboard. Query names: <code>pairs</code>, <code>markets</code>, <code>limit</code>, <code>theme</code> (dark or clear), <code>refresh</code> (seconds, 15–300).</p>
+      </div>
+    </section>
+
+    <section class="section" id="unlock">
+      <h2>Pay for access, as a testnet demo</h2>
+      <p>The intended flow, when a backend exists, is ordinary x402. It is not a deposit into JanaX402.</p>
+      <ol class="steps" id="flow">
+        <li data-step="ask">The client asks for the overlay.</li>
+        <li data-step="pay">The server can answer HTTP 402 Payment Required and include the terms: access to the tool, on which network, for which asset.</li>
+        <li data-step="sign">A wallet would sign those terms. The signature uses the signer’s own key. JanaX402 does not take custody.</li>
+        <li data-step="stop">The server would check the payload. Settlement — actually sending a transfer — is off by default. This demo stops before any signature.</li>
+      </ol>
+      <p id="endpoint-host" class="tiny"></p>
+      <button type="button" class="button" id="run-demo">Simulate the 402 flow</button>
+      <div id="demo-out" aria-live="polite"></div>
+      <p class="tiny">The button is a testnet demonstration on Arbitrum Sepolia. It does not open a wallet, does not sign, and does not settle. If <code>unlockUrl</code> in <code>config.js</code> is an https URL, the demo sends one GET and shows a 402 body when the endpoint returns one. It never posts a payment header back.</p>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/markets/">Live markets</a>
+        <a href="/tracker/">Where's JANA</a>
+        <a href="/health.txt">Health</a>
+      </nav>
+      <p>Pay for access to the tool. Do not read this page as an invitation to wager, deposit, or expect a return. The overlay’s numbers are third-party market data, not advice. No real payment is created by this demo. Settlement is off by default.</p>
+    </div>
+  </footer>
+  <script src="/js/config.js"></script>
+  <script src="/js/feeds.js"></script>
+  <script src="/js/streamers.js"></script>
+  <script src="/js/site.js"></script>
+</body>
+</html>

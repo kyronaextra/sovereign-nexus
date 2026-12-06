@@ -1,0 +1,75 @@
+# JanaX402 static site.
+# Render static sites are `type: web` with `runtime: static`.
+# They are served from the CDN on the free static tier and do not take a compute plan.
+# Do not set `plan` here: the Blueprint schema rejects a plan on static sites.
+services:
+  - type: web
+    name: janax402
+    runtime: static
+    # Monorepo folder. buildCommand and staticPublishPath are relative to this directory.
+    rootDir: site
+    buildCommand: sh scripts/check.sh
+    staticPublishPath: public
+    autoDeployTrigger: commit
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=()
+      - path: /
+        name: X-Frame-Options
+        value: DENY
+      - path: /index.html
+        name: X-Frame-Options
+        value: DENY
+      - path: /markets
+        name: X-Frame-Options
+        value: DENY
+      - path: /markets/*
+        name: X-Frame-Options
+        value: DENY
+      - path: /streamers
+        name: X-Frame-Options
+        value: DENY
+      - path: /streamers/*
+        name: X-Frame-Options
+        value: DENY
+      - path: /tracker
+        name: X-Frame-Options
+        value: DENY
+      - path: /tracker/*
+        name: X-Frame-Options
+        value: DENY
+      - path: /css/*
+        name: Cache-Control
+        value: public, max-age=3600
+      - path: /js/*
+        name: Cache-Control
+        value: public, max-age=3600
+      - path: /health.txt
+        name: Cache-Control
+        value: no-cache
+      - path: /
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+      - path: /index.html
+        name: Cache-Control
+        value: public, max-age=0, must-revalidate
+    routes:
+      - type: rewrite
+        source: /markets
+        destination: /markets/index.html
+      - type: rewrite
+        source: /streamers
+        destination: /streamers/index.html
+      - type: rewrite
+        source: /overlay
+        destination: /overlay/index.html
+      - type: rewrite
+        source: /tracker
+        destination: /tracker/index.html

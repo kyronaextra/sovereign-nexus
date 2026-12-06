@@ -2,6 +2,8 @@
 
 A prototype for letting software agents request purchases while a separate verifier controls whether settlement is allowed. The target is non-custodial USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
 
+Public site: [`site/`](site/) (JanaX402).
+
 ## Architecture
 
 | Component | Language | Responsibility |

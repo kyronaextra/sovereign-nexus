@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="JanaX402 is the public face of Sovereign Nexus: an experimental, non-custodial, testnet system for x402-style pay-per-request access. Not financial advice.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <title>JanaX402 — testnet pay-per-request access</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="banner">
+    <p>Testnet experiment on Arbitrum Sepolia. Settlement is off by default. Not financial advice.</p>
+  </div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="">
+      <span class="brand-name">JanaX402</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/#what">What</a>
+      <a href="/#how">How</a>
+      <a href="/markets/" data-nav="/markets">Markets</a>
+      <a href="/streamers/" data-nav="/streamers">Streamers</a>
+      <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="/#what">What</a>
+        <a href="/#how">How</a>
+        <a href="/markets/" data-nav="/markets">Markets</a>
+        <a href="/streamers/" data-nav="/streamers">Streamers</a>
+        <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+      </nav>
+    </details>
+  </header>
+  <main id="content" class="wrap">
+    <section class="hero">
+      <p class="eyebrow">Sovereign Nexus · public face</p>
+      <h1>Pay per request. On testnet. In the open.</h1>
+      <p class="lede">JanaX402 is the public face of Sovereign Nexus, an experimental three-tier system for x402-style access. It is not a custodian, not an exchange, and not a place to send funds.</p>
+      <div class="actions">
+        <a class="button" href="https://t.me/JANAX402_bot" target="_blank" rel="noopener noreferrer">Open the Telegram bot</a>
+        <a class="button secondary" href="/markets/">See live markets</a>
+      </div>
+      <ul class="pills">
+        <li>Testnet only</li>
+        <li>Settlement off by default</li>
+        <li>Read-only price feeds</li>
+        <li>No wallet form on this site</li>
+      </ul>
+    </section>
+
+    <section class="section" id="what">
+      <h2>What JanaX402 is</h2>
+      <p class="measure">x402 is a plain HTTP idea. A client asks for something. The server can answer with status <strong>402 Payment Required</strong> and the terms for access. A wallet can sign those terms. The server checks the signature. Only if settlement is turned on would a transfer be sent. In Sovereign Nexus, settlement is off by default, and this website does not claim that any request has been paid.</p>
+      <p class="measure">JanaX402 is the public door to that experiment: a Telegram bot, a read-only look at public markets, a stream overlay, and a testnet token tracker. Nothing here asks for a seed phrase, a private key, or a deposit.</p>
+    </section>
+
+    <section class="section" id="how">
+      <h2>How it works</h2>
+      <p class="measure">Three tiers. One talks to you, one reads public data and carries the handshake, one checks a payment. The check does not mean money moved.</p>
+      <ol class="tiers">
+        <li class="tier">
+          <p class="tier-kicker">01 · Python</p>
+          <h3>JANA</h3>
+          <p>The brain and the Telegram front end. Talk to it at <a href="https://t.me/JANAX402_bot" target="_blank" rel="noopener noreferrer">@JANAX402_bot</a>. It is the part a person actually opens.</p>
+        </li>
+        <li class="tier">
+          <p class="tier-kicker">02 · Go</p>
+          <h3>IMPER / HERMES</h3>
+          <p>One gateway with two names. It reads public prices from Coinbase, Polymarket, and Arbitrum Uniswap, and it is the tier that speaks the x402 handshake. This site reads Coinbase and Polymarket itself. It does not place orders.</p>
+        </li>
+        <li class="tier">
+          <p class="tier-kicker">03 · Rust</p>
+          <h3>JANUS</h3>
+          <p>The vault. It can verify an x402 payment payload. A signature would use the payer’s own key. Sending the transfer — settlement — is off unless that default is changed. This site cannot change it, and it does not report a settled payment.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section" id="streamers">
+      <h2>For streamers</h2>
+      <p class="measure">JanaX402 can sit beside a live stream as a compact markets overlay on Twitch, Kick, YouTube, or any setup that accepts an OBS browser source. Streamers and viewers would pay for access to that tool. JanaX402 does not hold bets and does not hold funds.</p>
+      <p><a class="button secondary" href="/streamers/">Set up the overlay</a></p>
+    </section>
+
+    <section class="section" id="token">
+      <h2>x402JANA is a testnet token</h2>
+      <div class="token-card">
+        <p class="eyebrow">Arbitrum Sepolia · chain 421614 · not mainnet</p>
+        <h3>ERC-20, experimental, no real value</h3>
+        <p>This is not an offer to sell the token. Do not send mainnet assets to this address. The contract is a testnet ERC-20. Movements you can read on the tracker are testnet transfers, not a market.</p>
+        <p class="addr" id="token-address">0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc</p>
+        <div class="row-actions">
+          <button type="button" class="button secondary" data-copy="0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc">Copy address</button>
+          <a class="button secondary" href="https://sepolia.arbiscan.io/token/0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc" target="_blank" rel="noopener noreferrer">View on Arbiscan Sepolia</a>
+          <a class="button" href="/tracker/">Where's JANA</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="safety">
+      <h2>Safety and status</h2>
+      <dl class="facts">
+        <div>
+          <dt>Network</dt>
+          <dd>Testnet. Arbitrum Sepolia, chain 421614. Mainnet is refused unless a maintainer changes that default.</dd>
+        </div>
+        <div>
+          <dt>Settlement</dt>
+          <dd>Off by default. This site does not claim that a payment, fee, or transfer has been sent or confirmed.</dd>
+        </div>
+        <div>
+          <dt>Feeds</dt>
+          <dd>Read-only. Coinbase, Polymarket, and Arbitrum Uniswap are sources of public data. Robinhood is not connected.</dd>
+        </div>
+        <div>
+          <dt>Custody</dt>
+          <dd>Non-custodial design. The project does not hold customer funds or bets. A 5% seller fee in the design is not held by an operator, and this site does not claim any fee has been collected.</dd>
+        </div>
+        <div>
+          <dt>This website</dt>
+          <dd>Static files. No account, no backend, no secret, and no form that asks for a wallet or a key.</dd>
+        </div>
+        <div>
+          <dt>Advice</dt>
+          <dd>Not financial, legal, or trading advice. Figures can be delayed or wrong.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="section" id="faq">
+      <h2>FAQ</h2>
+      <div class="faq">
+        <details>
+          <summary>What is x402 in one sentence?</summary>
+          <p>A request can get HTTP 402 back, with terms for access, before a response is returned. Paying those terms is a separate step, and in this project that step is off by default.</p>
+        </details>
+        <details>
+          <summary>Is the token on mainnet?</summary>
+          <p>No. x402JANA is an ERC-20 on Arbitrum Sepolia. It is experimental and has no claim to real value.</p>
+        </details>
+        <details>
+          <summary>Can I buy x402JANA here?</summary>
+          <p>No. This site does not sell the token, does not quote a price for it, and does not ask you to acquire it.</p>
+        </details>
+        <details>
+          <summary>Has a payment settled?</summary>
+          <p>This site does not claim that. Settlement is off by default. A verification check is not the same thing as a transfer that was sent.</p>
+        </details>
+        <details>
+          <summary>What is the 5% fee?</summary>
+          <p>The design includes a 5% seller fee that is non-custodial: an operator is not a middleman holding that fee. Nothing on this page says the fee has been collected.</p>
+        </details>
+        <details>
+          <summary>Do you hold funds or bets?</summary>
+          <p>No. JanaX402 does not hold bets and does not hold customer funds. Stream tools are access to a dashboard, not a book of wagers.</p>
+        </details>
+        <details>
+          <summary>Does this site connect my wallet?</summary>
+          <p>No. There is no wallet connection, no seed phrase field, and the 402 demo does not ask a wallet to sign.</p>
+        </details>
+        <details>
+          <summary>Where do market numbers come from?</summary>
+          <p>Your browser reads public Coinbase Exchange and Polymarket APIs. If those fail and a HERMES URL is configured, it tries a read-only <code>GET /prices</code>. The numbers are informational.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/markets/">Live markets</a>
+        <a href="/streamers/">For streamers</a>
+        <a href="/overlay/?preview=1">Overlay preview</a>
+        <a href="/tracker/">Where's JANA</a>
+        <a href="https://t.me/JANAX402_bot" target="_blank" rel="noopener noreferrer">@JANAX402_bot</a>
+        <a href="https://github.com/kyronaextra/jana-app" target="_blank" rel="noopener noreferrer">Telegram mini app</a>
+        <a href="/health.txt">Health</a>
+      </nav>
+      <p>JanaX402 is the public face of Sovereign Nexus, an experiment maintained under the GitHub name kyronaextra. The x402JANA token is a testnet ERC-20 on Arbitrum Sepolia. Nothing here is an offer to sell a token, a solicitation to invest, or financial advice. Market figures are third-party readings and can be wrong or delayed. This site does not claim that any payment has been sent or settled. Addresses on the tracker are pseudonymous. Do not send mainnet funds to a testnet address. JanaX402 does not hold bets or customer funds.</p>
+    </div>
+  </footer>
+  <script src="/js/config.js"></script>
+  <script src="/js/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Where's JANA: a read-only testnet tracker for x402JANA on Arbitrum Sepolia. Addresses are pseudonymous and balances have no real value.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <title>Where's JANA · x402JANA testnet tracker</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="banner">
+    <p>Testnet ERC-20 on Arbitrum Sepolia. Addresses are pseudonymous. Balances have no real value. Not financial advice.</p>
+  </div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="">
+      <span class="brand-name">JanaX402</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/#what">What</a>
+      <a href="/#how">How</a>
+      <a href="/markets/" data-nav="/markets">Markets</a>
+      <a href="/streamers/" data-nav="/streamers">Streamers</a>
+      <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Primary mobile">
+        <a href="/#what">What</a>
+        <a href="/#how">How</a>
+        <a href="/markets/" data-nav="/markets">Markets</a>
+        <a href="/streamers/" data-nav="/streamers">Streamers</a>
+        <a href="/tracker/" data-nav="/tracker">Where's JANA</a>
+      </nav>
+    </details>
+  </header>
+  <main id="content" class="wrap">
+    <header class="page-hero">
+      <p class="eyebrow">Arbitrum Sepolia · chain 421614 · read-only</p>
+      <h1>Where's JANA</h1>
+      <p class="lede">A client-side replay of <span class="mono">x402JANA</span> Transfer events. Total supply comes from the contract. Holder balances are computed from those transfers. Nothing is sent, and the token is not a claim on value.</p>
+      <p class="addr">0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc</p>
+      <div class="row-actions">
+        <button type="button" class="button secondary" data-copy="0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc">Copy address</button>
+        <a class="button secondary" href="https://sepolia.arbiscan.io/token/0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc" target="_blank" rel="noopener noreferrer">Arbiscan Sepolia</a>
+        <button type="button" class="button" id="refresh-tracker">Refresh</button>
+      </div>
+    </header>
+
+    <div id="tracker-app">
+      <div id="tracker-status" aria-live="polite"></div>
+
+      <section class="section" id="supply" aria-live="polite">
+        <p>Waiting for the public RPC…</p>
+      </section>
+
+      <section class="section">
+        <h2>Holders</h2>
+        <p class="tiny">Share of supply is balance divided by <span class="mono">totalSupply()</span>. A bar can look small when one address holds almost all of a testnet mint. The percent is the exact figure.</p>
+        <div id="holders"></div>
+      </section>
+
+      <section class="section">
+        <h2>Wallet to wallet</h2>
+        <label class="field narrow">Wallets in the diagram
+          <select id="topn">
+            <option>6</option>
+            <option selected>8</option>
+            <option>12</option>
+          </select>
+        </label>
+        <div id="flow"></div>
+      </section>
+
+      <section class="section">
+        <h2>Trace one address</h2>
+        <p class="tiny">Paste a public testnet address to see its indexed inflows and outflows. This does not connect a wallet and cannot move tokens.</p>
+        <form id="trace-form" class="trace-form" action="/tracker/" method="get">
+          <label class="field">Public address
+            <input id="trace-address" name="address" autocomplete="off" spellcheck="false" placeholder="0x…" inputmode="text">
+          </label>
+          <button type="submit" class="button">Show flows</button>
+          <button type="button" class="button secondary" id="trace-clear">Clear</button>
+        </form>
+        <div id="trace-out"></div>
+      </section>
+
+      <section class="section">
+        <h2>Transfers</h2>
+        <p class="tiny">Newest first. Each transaction links to Sepolia Arbiscan. Times come from the block timestamp or from Etherscan when a key is used.</p>
+        <div id="feed"></div>
+      </section>
+
+      <section class="section">
+        <h2>Optional Etherscan key</h2>
+        <p class="tiny">The page works with public RPCs and no key. A key is optional, stays in this browser, and is sent only to <span class="mono">api.etherscan.io</span> as a read. Do not commit a key. The file <span class="mono">config.js</span> ships with an empty placeholder.</p>
+        <form id="key-form" class="key-form" autocomplete="off">
+          <label class="field">Etherscan API key
+            <input id="etherscan-key" type="password" autocomplete="off" placeholder="Leave empty to use the public RPC">
+          </label>
+          <button type="submit" class="button secondary">Save in this browser</button>
+          <button type="button" class="button secondary" id="key-clear">Clear key</button>
+        </form>
+        <p id="key-note" class="tiny" role="status"></p>
+      </section>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/markets/">Live markets</a>
+        <a href="/streamers/">For streamers</a>
+        <a href="/health.txt">Health</a>
+      </nav>
+      <p>x402JANA on this page is a testnet token. Addresses are pseudonymous. Balances have no real value. This is not an offer to sell the token and not financial advice. The tracker only reads public chain data.</p>
+    </div>
+  </footer>
+  <script src="/js/config.js"></script>
+  <script src="/js/feeds.js"></script>
+  <script src="/js/site.js"></script>
+  <script src="/js/tracker.js"></script>
+</body>
+</html>
