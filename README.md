@@ -1,14 +1,26 @@
-# Sovereign Nexus · JANAX402
+# JANAX402 · Sovereign Nexus
 
-**An agent can ask to spend. JANUS decides whether the payment clears verification.**
+**She can ask to spend. She still has to pass verification.**
 
-Sovereign Nexus is the payment-engine prototype behind JANAX402: a three-tier system for turning an agent's purchase request into a constrained, independently checked settlement proposal. The target is user-controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
+I'm building JANA because “the agent said it was fine” is a deeply unserious payment policy.
 
-This repository contains the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial test harnesses, and the JANAX402 static website.
+Sovereign Nexus is the payment-engine prototype behind JANAX402. JANA forms the intent, HERMES negotiates, and JANUS checks the proposal against the original authorization and independent chain reads. Three services. Separate responsibilities. Yes, the mythology is intentional.
+
+The target is user-controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange. The repo includes the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial tests, and the JANAX402 website.
+
+## A note from the girl building it
+
+I'm 23, nosy about infrastructure, and very interested in who actually gets to say yes when software wants to spend your money.
+
+I'm sharing this work in good faith: the architecture, the experiments, the limitations, and enough detail to question what I've built. If you find a bug, bring the reproduction. If you disagree with a design choice, bring the reasoning. I like a useful argument.
+
+And yes, I will be gatekeeping later. Future releases, tools, and access may be more selective. Sharing my process today is not a promise to publish every next move.
+
+For now: read the code, ask good questions, and please distinguish a passing test from a working payment network. I do.
 
 > **Development prototype.** Settlement is disabled by default. The repository documents verification tests and read-only chain checks, but no completed settlement. The signing path exists and has not been exercised in the recorded validation.
 
-## Why three tiers?
+## Why three tiers? Nobody gets to approve their own homework.
 
 The component negotiating a purchase should not also get to decide that its own payment request is valid. Sovereign Nexus separates intent, negotiation, and verification so JANUS can compare a proposal against the original authorization and its own chain reads.
 
@@ -20,7 +32,7 @@ The component negotiating a purchase should not also get to decide that its own 
 
 HERMES and IMPER refer to the same service. Its directory and Protobuf service names still use `imper`.
 
-### A purchase through the system
+### How a purchase is supposed to clear
 
 1. JANA converts a request such as “buy traffic data under 0.10 USDC” into a **W4Roman Decree**: a binary Protobuf message with a budget, expiry, payer, chain, token, and asset category.
 2. JANA registers the decree directly with JANUS, then passes it to HERMES.
@@ -29,7 +41,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 5. A valid proposal reaches the settlement interface. With the default configuration, the result is `not_sent`; no transaction is broadcast.
 6. In the implemented settlement-enabled flow, HERMES requests delivery after confirmation, checks the seller's hash commitment, and applies the **Mush** data filter. This live payment-and-delivery path remains unvalidated.
 
-## What is implemented
+## What's actually in the repo
 
 - **Structured intent:** keyword classification and a SovereignL policy hook; requests compile into a closed Protobuf vocabulary with integer USDC base units.
 - **Strict decoding:** rejection of unknown, duplicate, out-of-order, malformed, and oversized fields at the JANUS parsing boundary.
@@ -41,7 +53,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 
 These controls are prototype mechanisms, not a completed security audit. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
 
-## Current boundaries
+## The unfinished parts, with receipts
 
 | Area | Current state |
 | --- | --- |
@@ -57,7 +69,7 @@ These controls are prototype mechanisms, not a completed security audit. Direct 
 
 The signer reads a private key from the configured environment variable and requires its address to match the decree's payer. User-controlled deployment and key handling are part of the intended non-custodial model; the address check alone does not establish custody guarantees.
 
-## Run locally
+## Run it yourself
 
 ### Website preview
 
@@ -114,13 +126,13 @@ python jana-brain/src/main.py "buy traffic data under 0.10 USDC" --dry-run
 
 This prints the encoded decree and byte count. The payer above is a public fixture address. No private key, RPC connection, or transfer is needed.
 
-## Validation record
+## Show me the tests
 
 The [implementation guide](docs/IMPLEMENTATION_GUIDE.md#recorded-validation--december-2-2026) records **39 Rust, 25 Go, and 10 Python tests passing** on December 2, 2026, alongside mock-chain stress tests, read-only Arbitrum Sepolia checks, and a local smoke test.
 
 Those are historical results, not a fresh test run or evidence of live settlement. Scenario reports, including skipped cases, are in [test-suite/reports/](test-suite/reports/).
 
-## Next engineering priorities
+## What I'm working toward
 
 1. Authenticate service callers and secure decree registration.
 2. Persist authorizations, replay protection, and spend accounting across restarts.
@@ -128,7 +140,7 @@ Those are historical results, not a fresh test run or evidence of live settlemen
 4. Establish x402 interoperability with real sellers and explicit protocol-version tests.
 5. Implement and evaluate the proof work separately from the core verification path.
 
-## Reference
+## Read the fine print
 
 - [Implementation guide](docs/IMPLEMENTATION_GUIDE.md) — source layout, verification checks, defaults, and recorded results.
 - [Protocol specification](docs/SPEC.md) — message contracts and system design.
