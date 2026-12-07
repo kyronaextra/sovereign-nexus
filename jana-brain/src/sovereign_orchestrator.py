@@ -10,6 +10,8 @@ HUB = "eip155:11155111"
 TON = "tvm:-3"
 ROUTES = {BASE: (BASE, HUB, TON), TON: (TON, HUB, BASE)}
 KINDS = ("source_burn", "relay_delivery", "destination_mint")
+PROBE_KINDS = ("source_message", "relay_message", "destination_message")
+WORKFLOWS = {"token_fixture": KINDS, "message_only": PROBE_KINDS}
 ID_RE = re.compile(r"[A-Za-z0-9:/.\-]{1,140}")
 HASH_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -53,16 +55,21 @@ class SovereignOrchestrator:
             done INTEGER NOT NULL DEFAULT 0, UNIQUE(transfer,deliver_step));
         """)
 
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(transfers)")}
+        if "workflow" not in columns:
+            self._db.execute("ALTER TABLE transfers ADD COLUMN workflow TEXT NOT NULL DEFAULT 'token_fixture'")
+
     def close(self):
         self._db.close()
 
-    def start(self, transfer, origin, commitment):
-        if not ID_RE.fullmatch(transfer) or origin not in ROUTES or not HASH_RE.fullmatch(commitment):
+    def start(self, transfer, origin, commitment, workflow="token_fixture"):
+        if (not ID_RE.fullmatch(transfer) or origin not in ROUTES or not HASH_RE.fullmatch(commitment)
+                or workflow not in WORKFLOWS):
             raise ValueError("invalid test transfer")
-        self._db.execute("INSERT OR IGNORE INTO transfers(id,origin,commitment) VALUES(?,?,?)",
-                         (transfer, origin, commitment))
+        self._db.execute("INSERT OR IGNORE INTO transfers(id,origin,commitment,workflow) VALUES(?,?,?,?)",
+                         (transfer, origin, commitment, workflow))
         row = self._db.execute("SELECT * FROM transfers WHERE id=?", (transfer,)).fetchone()
-        if (row["origin"], row["commitment"]) != (origin, commitment):
+        if (row["origin"], row["commitment"], row["workflow"]) != (origin, commitment, workflow):
             raise ValueError("transfer identity already bound")
 
     def record_fixture(self, r: FixtureReceipt):
@@ -77,7 +84,7 @@ class SovereignOrchestrator:
             if not row:
                 raise ValueError("unknown transfer")
             route = ROUTES[row["origin"]]
-            if (r.chain, r.kind, r.commitment) != (route[r.step], KINDS[r.step], row["commitment"]):
+            if (r.chain, r.kind, r.commitment) != (route[r.step], WORKFLOWS[row["workflow"]][r.step], row["commitment"]):
                 raise ValueError("receipt route or commitment mismatch")
             if r.step > row["step"]:
                 raise ValueError("receipt arrived out of order")
@@ -99,7 +106,9 @@ class SovereignOrchestrator:
                 self._db.execute("INSERT INTO outbox(id,transfer,deliver_step,target) VALUES(?,?,?,?)",
                                  (idem, r.transfer, deliver_step, route[deliver_step]))
             self._db.execute("COMMIT")
-            return "settled_local" if r.step == 2 else "queued_local"
+            if r.step != 2:
+                return "queued_local"
+            return "message_delivered_local" if row["workflow"] == "message_only" else "settled_local"
         except BaseException:
             self._db.execute("ROLLBACK")
             raise
