@@ -22,6 +22,9 @@ function handle(cmd) {
     commitments.set(id, commitment);
     return receipt(id, 0);
   }
+  if (cmd.op === 'supply') {
+    return Object.fromEntries(Object.entries(auth.snapshot()).map(([k, v]) => [k, String(v)]));
+  }
   if (cmd.op === 'balances') {
     return {
       baseJana: String(auth.balance(BASE, wallet[BASE]) / BASE_UNIT),
