@@ -1,5 +1,14 @@
 # JANUS vault configuration (testnet defaults). No secrets in this file.
-listen_addr = "0.0.0.0:50052"
+# Loopback by default (round 3). Plaintext gRPC on a NON-loopback address is refused at startup
+# unless TLS is configured below or allow_insecure_listen = true (e.g. a private compose network:
+# JANUS_LISTEN_ADDR + JANUS_ALLOW_INSECURE_LISTEN=true in docker-compose.yml).
+listen_addr = "127.0.0.1:50052"
+allow_insecure_listen = false
+# TLS (PEM file paths; the files are never committed). cert + key enable TLS; adding
+# tls_client_ca_path REQUIRES every client to present a cert signed by that CA (mutual TLS).
+tls_cert_path = ""
+tls_key_path = ""
+tls_client_ca_path = ""
 
 # Arbitrum Sepolia only. Mainnet (42161) is refused unless allow_mainnet = true.
 allowed_chain_ids = [421614]
@@ -25,7 +34,48 @@ rpc_timeout_ms = 5000
 settlement_enabled = false
 
 # Names of env vars (the values live in .env / Render settings, never here).
-rpc_url_env    = "ARB_SEPOLIA_RPC_URL"
-signer_key_env = "JANUS_SIGNER_PRIVATE_KEY"
+# rpc_url_envs is a LIST of endpoints; quorum is how many must agree for every read, and must be a
+# strict majority (e.g. 1 of 1, 2 of 3, 3 of 5). Signed txs are broadcast to every endpoint.
+# A mixed mock/real set stays FAIL-CLOSED: the reader is "real" only if EVERY endpoint is real, so
+# one mock entry downgrades the whole set and settlement is refused.
+rpc_url_envs    = ["ARB_SEPOLIA_RPC_URL"]
+quorum          = 1
+signer_key_env  = "JANUS_SIGNER_PRIVATE_KEY"
 
 receipt_timeout_secs = 60
+# Receipt poll interval while waiting (ms).
+receipt_poll_ms = 2000
+# Round 3: a receipt counts (CONFIRMED or REVERTED) only once it is this many blocks deep
+# (receipt block counted as 1). Until then the part stays SUBMITTED and part 2 waits.
+confirmations = 3
+# CONFIRMED parts mined within this many blocks of the tip are re-checked every sweep; if the
+# quorum no longer shows the same success in the same block (reorg), the part goes back to
+# SUBMITTED. Must be >= confirmations.
+reorg_window_blocks = 64
+
+# Gas caps (round 2). The transfer is signed once and broadcast to every rpc_url_envs endpoint.
+# Round 3: gas estimate and gas price are the MAX over every endpoint that answers; if that max is
+# above max_fee_per_gas_wei / max_gas_limit, nothing is signed. Arbitrum gas limits include the L1 data component, hence the high limit.
+max_fee_per_gas_wei = 2000000000
+max_gas_limit = 3000000
+
+# Two-part Quality Floor, re-checked by JANUS (must match HERMES quality_floor.first_part_bps).
+# Part 1 = max(1, total * first_part_bps / 10000); part 2 = the rest, only after part 1 CONFIRMED.
+first_part_bps = 1000
+# HERMES runs mode "two_part", so a splittable payment arriving as one part is refused.
+require_two_part = true
+
+# Durable SQLite ledger (burned nonces with deadlines, decrees, per-decree and daily spend,
+# part records, submitted/reverted reconciliation). Survives restarts.
+# Override with JANUS_DB_PATH. Keep it on a persistent disk in production.
+db_path = "data/janus-ledger.sqlite"
+# How often the reconciler sweeps `submitted` parts (seconds).
+reconcile_interval_secs = 30
+# A `submitted` part whose proposal deadline + this grace window has passed, and whose tx the
+# chain has never seen, is released. Bounded so a vanished tx cannot hold spend forever.
+reconcile_grace_secs = 300
+# A submitted tx with no receipt is re-broadcast (the SAME signed bytes, never re-signed) at most
+# this often. Cancel/replace of a stuck tx is a manual operator procedure (see docs), never automatic.
+rebroadcast_interval_secs = 60
+# `used_nonce` rows past their proposal deadline are pruned on open and at most once per interval.
+prune_interval_secs = 300

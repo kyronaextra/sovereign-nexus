@@ -10,7 +10,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build_client(false)
         .codec_path("crate::parser::StrictCodec")
         .out_dir(&out)
-        .compile_protos(&[format!("{root}/nexus.proto"), format!("{root}/lumina.proto")], &[root.clone()])?;
+        .compile_protos(
+            &[
+                format!("{root}/nexus.proto"),
+                format!("{root}/lumina.proto"),
+            ],
+            std::slice::from_ref(&root),
+        )?;
     println!("wrote {out}");
     Ok(())
 }

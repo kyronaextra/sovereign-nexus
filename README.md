@@ -35,11 +35,11 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 - **Strict decoding:** rejection of unknown, duplicate, out-of-order, malformed, and oversized fields at the JANUS parsing boundary.
 - **Independent verification:** chain ID, canonical testnet USDC, token decimals, merchant policy, payer balances, gas threshold, and nonce checks.
 - **A typed settlement boundary:** the Rust settler accepts a `VerifiedDecree` produced by verification rather than an unchecked proposal.
-- **Process-local accounting:** replay tracking and spend reservations in an in-memory ledger.
+- **Durable local accounting:** JANUS keeps replay tracking and spend reservations in SQLite. Use persistent storage to retain state across redeploys.
 - **Validation tooling:** Python, Go, and Rust tests; malformed-message, lying-gateway, and ghost-balance scenarios; a local mock-chain smoke test.
 - **Static web tools:** market views, an OBS overlay builder, and a testnet token tracker.
 
-These controls are prototype mechanisms, not a completed security audit. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
+These controls are prototype mechanisms, not a completed security audit. Do not expose the gRPC services publicly. TLS is supported; configure mutual TLS where caller authentication is required, and keep plaintext confined to local development.
 
 ## Current boundaries
 
@@ -50,8 +50,8 @@ These controls are prototype mechanisms, not a completed security audit. Direct 
 | x402 | Simplified exchange and mock seller; compatibility with production x402 implementations has not been established. |
 | Seller discovery | Static configuration; peer-to-peer discovery is not implemented. |
 | Intent and policy | Keyword classifier and minimal SovereignL hook, not a complete reasoning or policy engine. |
-| Service identity | Local development gRPC without TLS or caller authentication; keep services on a trusted development network. |
-| Persistence | Decrees and ledger state live in memory; restart durability and coordination across instances are unfinished. |
+| Service identity | Loopback plaintext for local development; configure TLS or mutual TLS for private service-to-service connections. |
+| Persistence | JANUS uses local SQLite for durable ledger state. This is not a shared multi-instance ledger. |
 | ZP2P / zero knowledge | Research direction. No zkVM, zk-STARK, or zkTLS implementation; Venice routing is an unused stub interface. |
 | Deployment | Docker files are provided, but the implementation guide records Docker builds as untested. |
 

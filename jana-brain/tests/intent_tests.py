@@ -122,3 +122,19 @@ def test_submit_registers_with_janus_first_and_never_reports_unhashed_payment(ac
         assert i.seen == [d.decree_id] and out["status"] == "not_sent"  # CONFIRMED without hash != sent
     else:
         assert i.seen == [] and out["status"] == "rejected" and out["reason"] == "TOKEN_NOT_CANONICAL_USDC"
+
+
+def test_partial_receipt_is_reported_and_never_without_hash():
+    # Round 1 (fix A): IMPER reports PARTIAL when part 1 confirmed and part 2 did not go out.
+    r = pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL, tx_hash="0xabc", amount_units=8000)
+    s = main.summary(r)
+    assert s["status"] == "partial" and s["amount_units"] == 8000 and s["tx_hash"] == "0xabc"
+    assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_PARTIAL))["status"] == "not_sent"
+
+
+# Round 2 (fix 3): reverted receipts keep their hash and are labelled reverted, never collapsed.
+def test_reverted_receipt_keeps_hash_and_is_reported():
+    s = main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED, tx_hash="0xrev", amount_units=0))
+    assert s["status"] == "reverted" and s["tx_hash"] == "0xrev" and s["amount_units"] == 0
+    # Without a hash it collapses to not_sent.
+    assert main.summary(pb.Receipt(status=pb.SETTLEMENT_STATUS_REVERTED))["status"] == "not_sent"

@@ -14,8 +14,8 @@ if _GEN not in sys.path:
 import nexus_pb2 as pb # Generated from shared-proto/nexus.proto
 
 # Sovereign Constants
-# We default to Base Sepolia for the Nexus, but keep the ID configurable
-S_CHAIN_ID = int(os.environ.get("S_CHAIN_ID", 84532)) 
+# The default must match JANUS's configured Arbitrum Sepolia USDC lane.
+S_CHAIN_ID = int(os.environ.get("S_CHAIN_ID", "421614"))
 USDC_DECIMALS = 6
 W4ROMAN_VERSION = 1
 
@@ -37,6 +37,9 @@ def usdc_to_units(amount: Decimal | str) -> int:
     if q != d:
         raise ValueError(f"USDC precision error: supports max {USDC_DECIMALS} decimals")
     return int(q.scaleb(USDC_DECIMALS))
+
+def units_to_usdc(units: int) -> Decimal:
+    return Decimal(units).scaleb(-USDC_DECIMALS)
 
 def address_bytes(addr: str, field: str) -> bytes:
     h = addr.strip().removeprefix("0x").removeprefix("0X")
