@@ -50,3 +50,7 @@ check-rpc() (
         { echo 'Bridge RPC check is on janax402/base-ton-proof (PR #14), not this branch.' >&2; exit 1; }
     python token/bridge-proof/preflight_testnets.py --require-private
 )
+
+# Plan by default. Pass --apply to execute on NEXUS_VPS_HOST.
+nexus-deploy() { _nexus_run ./deploy.sh sovereign-main "$@"; }
+nexus-mainnet-check() { _nexus_run ./deploy.sh --check-mainnet; }
