@@ -1,0 +1,6 @@
+# Verify-only override; always use scripts/nexus-verify.sh for this profile.
+services:
+  janus:
+    environment:
+      JANUS_SETTLEMENT_ENABLED: "false"
+      JANUS_SIGNER_PRIVATE_KEY: ""
