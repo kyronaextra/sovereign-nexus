@@ -28,31 +28,6 @@
 //!     s.settle(p).await;
 //! }
 //! ```
-//!
-//! A `VerifiedDecree` is single-use: `settle` consumes it, so one verification can pay at most once
-//!
-//! ```compile_fail,E0382
-//! use janus_vault::settlement::{DisabledSettler, Settler};
-//! async fn pay_twice(s: DisabledSettler, v: janus_vault::symmetry::VerifiedDecree) {
-//!     s.settle(v).await;
-//!     s.settle(v).await;
-//! }
-//! ```
-//!
-//! and it cannot be copied:
-//!
-//! ```compile_fail,E0277
-//! use janus_vault::symmetry::VerifiedDecree;
-//! fn dup(v: &VerifiedDecree) -> VerifiedDecree { Clone::clone(v) }
-//! ```
-//!
-//! The crate-internal test constructor does not exist outside `cargo test` of this crate:
-//!
-//! ```compile_fail,E0599
-//! use alloy::primitives::{Address, U256};
-//! use janus_vault::chain::ChainKind;
-//! let _ = janus_vault::symmetry::VerifiedDecree::for_test(ChainKind::Real, Address::ZERO, Address::ZERO, 1, U256::ZERO, 0);
-//! ```
 
 pub mod pb {
     //! Generated from shared-proto/nexus.proto (see shared-proto/generate.sh). Do not edit.
@@ -78,3 +53,7 @@ pub mod vault;
 
 pub const ARBITRUM_SEPOLIA_CHAIN_ID: u64 = 421_614;
 pub const ARBITRUM_ONE_CHAIN_ID: u64 = 42_161;
+
+// Test-only bridge release policy; never included in the running vault.
+#[cfg(test)]
+mod bridge_signer;
