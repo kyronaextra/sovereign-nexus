@@ -1,0 +1,10 @@
+# Foundry build and broadcast output — never commit
+out/
+cache/
+broadcast/
+snapshots/
+
+# Local env (secrets). Use the box secrets file, not a copy in this folder.
+.env
+.env.*
+!.env.example
