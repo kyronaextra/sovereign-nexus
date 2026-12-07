@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "@openzeppelin/contracts": "5.4.0",
+    "solc": "0.8.30"
+  },
+  "private": true,
+  "scripts": {
+    "build": "solcjs --base-path . --include-path node_modules --optimize --bin --abi contracts/JANA.sol -o artifacts",
+    "test": "npm run build && node check-abi.cjs"
+  }
+}
