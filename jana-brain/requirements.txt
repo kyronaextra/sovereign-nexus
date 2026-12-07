@@ -1,5 +1,38 @@
-grpcio>=1.66
-protobuf>=5.28
-# dev / tests / regenerating stubs
-grpcio-tools>=1.66
-pytest>=8
+# ==============================================================================
+# CORE API & WEB FRAMEWORK (The Brain's Face)
+# ==============================================================================
+fastapi==0.110.0
+uvicorn[standard]==0.27.1
+pydantic==2.6.1
+python-dotenv==1.0.1
+
+# ==============================================================================
+# BLOCKCHAIN & PROTOCOL LAYER (The Symmetry Truth)
+# ==============================================================================
+# Base/Ethereum connectivity
+web3==6.15.1
+# gRPC and Protobufs (Sovereign Nexus Internal Communication)
+grpcio>=1.66.0
+protobuf>=5.28.0
+# General API requests for TON Gateway and External Oracles
+requests==2.31.0
+httpx==0.26.0
+
+# ==============================================================================
+# DATABASE & PERSISTENCE (The Sovereign Ledger)
+# ==============================================================================
+# binary version for easier Docker deployment on slim images
+psycopg2-binary==2.9.9 
+
+# ==============================================================================
+# TESTING & RIGOR (The Empire's Quality Control)
+# ==============================================================================
+pytest==8.0.0
+pytest-xdist==3.5.0
+pytest-asyncio==0.23.5
+
+# ==============================================================================
+# UTILITIES
+# ==============================================================================
+# High-performance decimal math for token precision
+decimal==1.1
