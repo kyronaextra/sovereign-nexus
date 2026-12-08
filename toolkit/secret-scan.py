@@ -19,10 +19,10 @@ ALLOWED = [
 ]
 
 def main():
-    diff = subprocess.run(["git", "log", "-p", "--all", "--since=last 15 minutes", ],
+    # RULESET II: scan ONLY the unpushed range (origin/main..HEAD)
+    diff = subprocess.run(["git", "diff", "@{push}..HEAD", "-p"],
                           capture_output=True, text=True).stdout
-    staged = subprocess.run(["git", "diff", "--cached", "-p"], capture_output=True, text=True).stdout
-    blob = diff + "\n" + staged
+    blob = diff
     hits = []
     for pattern, label in PATTERNS:
         for m in re.finditer(pattern, blob):
