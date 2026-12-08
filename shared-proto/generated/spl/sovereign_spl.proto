@@ -1,0 +1,64 @@
+// generated from sovereign.spl by splc v0.5 - provenance stamped (RULESET V), hand-editing forbidden
+// canonical-JSON field order: declaration order; bytes lowercase hex 0x; enums as names
+syntax = "proto3";
+package nexusv1;
+
+enum AssetClass {
+  AssetClass_TRAFFIC_DATA = 0;
+  AssetClass_WEATHER_DATA = 1;
+  AssetClass_PRICE_FEED = 2;
+  AssetClass_COMPUTE = 3;
+}
+
+enum SettlementStatus {
+  SettlementStatus_NOT_SENT = 0;
+  SettlementStatus_REJECTED = 1;
+  SettlementStatus_PENDING = 2;
+  SettlementStatus_CONFIRMED = 3;
+}
+
+message W4RomanDecree {
+  bytes decree_id = 1;// bytes16 fixed 16 // guarded
+  uint64 max_price_units = 2; // guarded
+  bytes token_address = 3;// bytes20 fixed 20 // guarded
+  AssetClass asset = 4; // guarded
+  uint64 expires_at_unix = 5; // guarded
+  string note = 6; // sealed
+}
+
+message SettlementReceipt {
+  bytes decree_id = 1;// bytes16 fixed 16 // guarded
+  SettlementStatus status = 2; // guarded
+  uint64 amount_units = 3; // guarded
+  uint64 chain_id = 4;
+  string tx_hash = 5;
+  string reason = 6;
+}
+
+message SettlementProposal {
+  bytes decree_id = 1;// bytes16 fixed 16 // guarded
+  bytes merchant_address = 2;// bytes20 fixed 20 // guarded
+  uint64 amount_units = 3; // guarded
+  uint64 chain_id = 4; // guarded
+  bytes token_address = 5;// bytes20 fixed 20 // guarded
+  bytes sha256_commitment = 6;// bytes32 fixed 32 // guarded
+  uint64 expires_at_unix = 7;
+  string seller_endpoint = 8; // sealed
+}
+
+message SignedListing {
+  string seller_id = 1; // guarded
+  string endpoint = 2; // guarded
+  string asset = 3; // guarded
+  uint64 chain_id = 4; // guarded
+  string asset_name = 5; // guarded
+  uint64 seqno = 6;
+  int64 expires_at_unix = 7;
+  bool two_part = 8;
+  string price_hint = 9;
+  string sig = 10;
+}
+
+service Imper {
+  rpc SubmitDecree (W4RomanDecree) returns (SettlementReceipt);
+}

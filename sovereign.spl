@@ -1,0 +1,73 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// sovereign.spl — ROOT SCHEMA of the Sovereign Nexus protocol
+// compiled by splc v0.5 · generated files carry provenance stamps (RULESET V)
+// guarded  = strictly required at tier boundaries (unknown/missing = reject)
+// sealed   = never traverses tiers unencrypted (RULESET VI)
+// canon    = canonical-JSON signing form is derived from declaration order
+// ─────────────────────────────────────────────────────────────────────────────
+syntax "spl/0.5";
+package nexusv1;
+
+enum AssetClass {
+    TRAFFIC_DATA,
+    WEATHER_DATA,
+    PRICE_FEED,
+    COMPUTE
+}
+
+enum SettlementStatus {
+    NOT_SENT,
+    REJECTED,
+    PENDING,
+    CONFIRMED
+}
+
+// ── JANA's decree: the will, compiled ────────────────────────────────────────
+message W4RomanDecree v1 {
+    guarded bytes16    decree_id
+    guarded uint64     max_price_units
+    guarded bytes20    token_address
+    guarded AssetClass asset
+    guarded uint64     expires_at_unix
+    sealed string      note
+}
+
+// ── JANUS's verdict: the law answering ───────────────────────────────────────
+message SettlementReceipt v1 {
+    guarded bytes16    decree_id
+    guarded SettlementStatus status
+    guarded uint64     amount_units
+    uint64             chain_id
+    string             tx_hash
+    string             reason
+}
+
+// ── HERMES→JANUS: the broker's proposal, verified independently ──────────────
+message SettlementProposal v1 {
+    guarded bytes16     decree_id
+    guarded bytes20     merchant_address
+    guarded uint64      amount_units
+    guarded uint64      chain_id
+    guarded bytes20     token_address
+    guarded bytes32     sha256_commitment
+    uint64              expires_at_unix
+    sealed string       seller_endpoint
+}
+
+// ── ZP2P discovery: sellers declaring themselves (Phase 2) ───────────────────
+message SignedListing v0 {
+    guarded string     seller_id             // Ed25519 pubkey hex
+    guarded string     endpoint              // x402 seller URL
+    guarded string     asset                 // USDC contract checksummed
+    guarded uint64     chain_id
+    guarded string     asset_name            // closed asset vocabulary ref
+    uint64             seqno
+    int64              expires_at_unix
+    bool               two_part
+    string             price_hint
+    string             sig                   // Ed25519 over canonical JSON
+}
+
+service Imper {
+    rpc SubmitDecree(W4RomanDecree) -> (SettlementReceipt) timeout 4s
+}
