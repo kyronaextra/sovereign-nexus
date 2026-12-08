@@ -26,8 +26,9 @@ def main():
     hits = []
     for pattern, label in PATTERNS:
         for m in re.finditer(pattern, blob):
-            ctx = blob[max(0, m.start()-60):m.end()+20].splitlines()[-1][:100]
-            hits.append(f"{label}: …{ctx}")
+            line = [l for l in blob[:m.end()].splitlines() if pattern.replace("\\b","") and re.search(pattern.replace("\\b",""), l)] 
+            full = line[-1] if line else blob[max(0, m.start()-100):m.end()+100]
+            hits.append(f"{label}: …{full[:160]}")
     hits = [h for h in hits if not any(re.search(al, h) for al, _ in ALLOWED)]
     if hits:
         print("⛔ SECRET-SCAN BLOCKED THE PUSH:")
