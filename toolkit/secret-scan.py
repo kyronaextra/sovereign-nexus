@@ -11,6 +11,13 @@ PATTERNS = [
     (r"BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY", "PEM key"),
     (r"xox[baprs]-", "Slack token"),
 ]
+ALLOWED = [
+    (r'var ZERO = "0x0{40}"', "public burn-address constant (zero address)"),
+    (r'0x1{64}', "dev test key dummy (all ones, unfunded)"),
+    (r'deadbeef', "dev test nonce constant"),
+    (r'0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', "public ERC-20 Transfer event hash"),
+]
+
 def main():
     diff = subprocess.run(["git", "log", "-p", "--all", "--since=last 15 minutes", ],
                           capture_output=True, text=True).stdout
@@ -21,6 +28,7 @@ def main():
         for m in re.finditer(pattern, blob):
             ctx = blob[max(0, m.start()-60):m.end()+20].splitlines()[-1][:100]
             hits.append(f"{label}: …{ctx}")
+    hits = [h for h in hits if not any(re.search(al, h) for al, _ in ALLOWED)]
     if hits:
         print("⛔ SECRET-SCAN BLOCKED THE PUSH:")
         for h in sorted(set(hits)):
