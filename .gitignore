@@ -24,3 +24,11 @@ __pycache__/
 
 # Local build/test output
 .e2e-bin/
+
+# Secrets law (RULESET II)
+*.key
+*.pem
+.env
+.sec/
+deployer.*
+*.age
