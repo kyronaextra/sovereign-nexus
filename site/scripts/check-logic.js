@@ -114,4 +114,7 @@ assert.ok(config.includes('etherscanApiKey: ""'));
 assert.ok(!/etherscanApiKey:\s*"[A-Za-z0-9]{8,}"/.test(config));
 assert.ok(config.includes("0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"));
 
+const {attrition}=require("../public/js/research.js");
+function verify(model){const near=(a,b)=>{if(Math.abs(a-b)>1e-8)throw Error("numeric mismatch")};near(model(100,10,2).remaining,81);near(model(100,0,20).remaining,100);near(model(100,10,0).remaining,100);near(model(100,100,1).remaining,0);near(model(100,10,2).cost,19);for(const args of [[-1,1,1],[1,-1,1],[1,101,1],[1,1,1.5],[Infinity,1,1]]){let rejected=false;try{model(...args)}catch(e){rejected=true}if(!rejected)throw Error("invalid input accepted")}}
+verify(attrition);
 console.log("logic checks ok");
