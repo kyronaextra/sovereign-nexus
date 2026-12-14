@@ -120,4 +120,15 @@ verify(attrition);
 const {distribution}=require("../public/js/distribution.js");
 function verifyDistribution(model){const near=(x,y)=>{if(!Number.isFinite(x)||Math.abs(x-y)>1e-10)throw Error("distribution mismatch")};near(model(50,0,100,10).share,.5);near(model(50,100,0,1).share,.1);near(model(50,100,100,1).share,1);near(model(50,10,0,1).share,.46);near(model(50,10,100,1).share,.55);near(model(50,10,100,0).share,.5);for(const allocation of [0,25,50,100]){const r=model(50,20,allocation,100);near(r.share+9*r.other,1);if(r.other<0||r.share<0||r.share>1)throw Error("invalid balance");}for(const args of [[9,1,1,1],[101,1,1,1],[50,-1,1,1],[50,1,101,1],[50,1,1,1.5],[NaN,1,1,1],[50,1,1,101]]){let bad=false;try{model(...args)}catch(e){bad=true}if(!bad)throw Error("accepted invalid input")}}
 verifyDistribution(distribution);
+function physicsTests(m){
+ const near=(a,b)=>{if(!Number.isFinite(a)||Math.abs(a-b)>1e-9)throw Error(`Expected ${b}, got ${a}`)};
+ near(m.clock(0,10),10);near(m.clock(.6,10),8);near(m.clock(.8,0),0);
+ near(m.fringe(0,1),1);near(m.fringe(Math.PI,1),0);near(m.fringe(.7,0),.5);
+ for(let i=0;i<=20;i++){const t=i/2;const a=m.heat(90,10,.25,t);near(a[0]+a[1],100);if(a[0]<a[1]||a[0]>90)throw Error("Heat ordering");}
+ near(m.heat(90,10,0,10)[0],90);near(m.heat(90,10,.5,0)[1],10);
+ near(m.stock(.5,.6,0,0),.5);near(m.stock(.5,.6,.6,10),.125);near(m.stock(.5,0,.2,10),.5*Math.exp(-2));near(m.stock(0,.6,.2,10),0);
+ for(const h of [0,.3,.6,.9]){let x=m.stock(.5,.6,h,20);if(x<0||x>1)throw Error("Stock bounds");}
+ for(const [fn,args] of [["clock",[1,1]],["clock",[-.1,1]],["fringe",[0,1.1]],["heat",[90,10,-1,2]],["stock",[1.1,.6,.1,2]],["stock",[.5,.6,.1,-1]]]){let bad=false;try{m[fn](...args)}catch(e){bad=true}if(!bad)throw Error("Invalid input accepted: "+fn)}
+}
+physicsTests(require("../public/js/mythos-physics.js"));
 console.log("logic checks ok");
