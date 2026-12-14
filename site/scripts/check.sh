@@ -10,6 +10,7 @@ if command -v node >/dev/null 2>&1; then
   node --check public/js/overlay.js
   node --check public/js/streamers.js
   node --check public/js/tracker.js
+  node --check public/js/mythos-physics.js
   node scripts/check-logic.js
 else
   echo "node not found; skipped logic checks"
