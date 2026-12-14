@@ -6,6 +6,7 @@ for f in \
   public/studium/index.html \
   public/mythos/index.html \
   public/mythos/civilizational-tragedy/index.html \
+  public/mythos/crystallum/index.html \
   public/js/distribution.js \
   public/markets/index.html \
   public/streamers/index.html \
