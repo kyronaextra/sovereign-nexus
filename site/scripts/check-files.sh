@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 for f in \
   public/index.html \
   public/studium/index.html \
+  public/mythos/index.html \
   public/js/distribution.js \
   public/markets/index.html \
   public/streamers/index.html \
