@@ -117,4 +117,7 @@ assert.ok(config.includes("0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc"));
 const {attrition}=require("../public/js/research.js");
 function verify(model){const near=(a,b)=>{if(Math.abs(a-b)>1e-8)throw Error("numeric mismatch")};near(model(100,10,2).remaining,81);near(model(100,0,20).remaining,100);near(model(100,10,0).remaining,100);near(model(100,100,1).remaining,0);near(model(100,10,2).cost,19);for(const args of [[-1,1,1],[1,-1,1],[1,101,1],[1,1,1.5],[Infinity,1,1]]){let rejected=false;try{model(...args)}catch(e){rejected=true}if(!rejected)throw Error("invalid input accepted")}}
 verify(attrition);
+const {distribution}=require("../public/js/distribution.js");
+function verifyDistribution(model){const near=(x,y)=>{if(!Number.isFinite(x)||Math.abs(x-y)>1e-10)throw Error("distribution mismatch")};near(model(50,0,100,10).share,.5);near(model(50,100,0,1).share,.1);near(model(50,100,100,1).share,1);near(model(50,10,0,1).share,.46);near(model(50,10,100,1).share,.55);near(model(50,10,100,0).share,.5);for(const allocation of [0,25,50,100]){const r=model(50,20,allocation,100);near(r.share+9*r.other,1);if(r.other<0||r.share<0||r.share>1)throw Error("invalid balance");}for(const args of [[9,1,1,1],[101,1,1,1],[50,-1,1,1],[50,1,101,1],[50,1,1,1.5],[NaN,1,1,1],[50,1,1,101]]){let bad=false;try{model(...args)}catch(e){bad=true}if(!bad)throw Error("accepted invalid input")}}
+verifyDistribution(distribution);
 console.log("logic checks ok");
