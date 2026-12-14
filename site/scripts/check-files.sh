@@ -8,6 +8,7 @@ for f in \
   public/mythos/civilizational-tragedy/index.html \
   public/mythos/crystallum/index.html \
   public/js/distribution.js \
+  public/js/mythos-physics.js \
   public/markets/index.html \
   public/streamers/index.html \
   public/overlay/index.html \
