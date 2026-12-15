@@ -324,6 +324,9 @@ impl Settler for AlloySettler {
         if self.signer.address() != v.payer() {
             return SettleOutcome::not_sent("signer address is not the decree's payer address");
         }
+        if chrono::Utc::now().timestamp() >= v.deadline_unix() {
+            return SettleOutcome::not_sent_code("authorization deadline reached", RejectionReason::DeadlineInvalid);
+        }
         // (D + 6) Re-read chain state immediately before signing; abort on any drift.
         let eth = match self.reread(&v).await {
             Ok(eth) => eth,
@@ -352,6 +355,9 @@ impl Settler for AlloySettler {
         }
         let tx = base.with_gas_limit(gas).with_max_fee_per_gas(max_fee).with_max_priority_fee_per_gas(0);
 
+        if chrono::Utc::now().timestamp() >= v.deadline_unix() {
+            return SettleOutcome::not_sent_code("authorization deadline reached", RejectionReason::DeadlineInvalid);
+        }
         // Sign exactly once, locally.
         let wallet = EthereumWallet::from(self.signer.clone());
         let envelope = match tx.build(&wallet).await {
@@ -362,6 +368,9 @@ impl Settler for AlloySettler {
         let raw = envelope.encoded_2718();
         let raw_tx = format!("0x{}", alloy::hex::encode(&raw));
 
+        if chrono::Utc::now().timestamp() >= v.deadline_unix() {
+            return SettleOutcome::not_sent_code("authorization deadline reached", RejectionReason::DeadlineInvalid);
+        }
         // Same bytes to every endpoint, concurrently.
         let t = self.check_timeout;
         let sends = providers.iter().map(|p| {
