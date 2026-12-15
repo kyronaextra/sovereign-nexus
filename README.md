@@ -1,4 +1,8 @@
-# Sovereign Nexus · JANAX402
+# Sovereign Nexus / JANA X402
+
+[Project website](https://janax402.onrender.com/) · [Telegram](https://t.me/JANAX402_bot) · [Mini App](https://github.com/kyronaextra/jana-app)
+
+**Verification before payment.**
 
 **An agent can ask to spend. JANUS decides whether the payment clears verification.**
 
@@ -7,6 +11,22 @@ Sovereign Nexus is the payment-engine prototype behind JANAX402: a three-tier sy
 This repository contains the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial test harnesses, and the JANAX402 static website.
 
 > **Development prototype.** Settlement is disabled by default. The repository documents verification tests and read-only chain checks, but no completed settlement. The signing path exists and has not been exercised in the recorded validation.
+
+## Architecture at a glance
+
+```mermaid
+flowchart TD
+    A["JANA / Python"] -->|Register W4Roman Decree| V["JANUS / Rust"]
+    A -->|Submit registered decree| H["HERMES / Go"]
+    H <-->|HTTP 402 negotiation| S["Controlled seller"]
+    H -->|SettlementProposal| V
+    V <-->|Independent chain observations| R["RPC / testnet or mock"]
+    V --> T["Typed Receipt"]
+    T -->|Return result| H
+    H --> A
+    classDef gold fill:#15130f,stroke:#c6a36b,color:#f1ede6
+    class A,H,V,T gold
+```
 
 ## Why three tiers?
 
@@ -37,7 +57,7 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 - **A typed settlement boundary:** the Rust settler accepts a `VerifiedDecree` produced by verification rather than an unchecked proposal.
 - **Process-local accounting:** replay tracking and spend reservations in an in-memory ledger.
 - **Validation tooling:** Python, Go, and Rust tests; malformed-message, lying-gateway, and ghost-balance scenarios; a local mock-chain smoke test.
-- **Static web tools:** market views, an OBS overlay builder, and a testnet token tracker.
+- **Static website:** project overview; legacy market, overlay and testnet tracker utilities are outside the core product.
 
 These controls are prototype mechanisms, not a completed security audit. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
 
@@ -124,9 +144,11 @@ Those are historical results, not a fresh test run or evidence of live settlemen
 
 1. Authenticate service callers and secure decree registration.
 2. Persist authorizations, replay protection, and spend accounting across restarts.
-3. Validate the signing, receipt, and delivery paths on testnet, including partial-payment failures.
-4. Establish x402 interoperability with real sellers and explicit protocol-version tests.
-5. Implement and evaluate the proof work separately from the core verification path.
+3. Require reported chain state on every proposal and cross-check it against JANUS's independent observations.
+4. Run and retain commit-specific symmetry, lying-gateway, ghost-balance and end-to-end test results.
+5. Validate one controlled traffic-data seller workflow. Keep settlement off by default; actual testnet broadcast is a separate opt-in milestone.
+
+See the [release gates on the site deployment branch](https://github.com/kyronaextra/sovereign-nexus/blob/cursor/janax402-site-f2c1/docs/VERIFICATION_RELEASE_GATES.md). Additional assets, networks, marketplace integrations and proof work are deferred.
 
 ## Reference
 
