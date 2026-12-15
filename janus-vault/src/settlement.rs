@@ -492,6 +492,17 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn expired_verified_decree_is_refused_by_settler() {
+        let reader = std::sync::Arc::new(Fixed::ok());
+        let s = settler_for(reader);
+        let v = vd(ChainKind::Real, 100, 4, s.from_address()).with_test_deadline(0);
+        match s.settle(v).await {
+            SettleOutcome::NotSent { code: Some(RejectionReason::DeadlineInvalid), .. } => {}
+            other => panic!("want DeadlineInvalid, got {other:?}"),
+        }
+    }
+
     // FIX (D): nonce drift between verify and sign aborts with SETTLEMENT_STATE_CHANGED.
     #[tokio::test]
     async fn nonce_drift_aborts_with_typed_code() {
