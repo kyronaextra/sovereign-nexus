@@ -1,14 +1,18 @@
-# JanaX402
+# JANA X402
 
-Static marketing site for JanaX402, the public face of Sovereign Nexus.
+The single public homepage for Sovereign Nexus. The utility design is the canonical release; Noir is an offline visual prototype until it is integrated and evidence-checked.
 
 The site is plain HTML, CSS, and JavaScript. It has no backend, no accounts, and no secrets. Market figures and token transfers are read in the browser from public endpoints. Nothing on the site sells a token, connects a wallet, or settles a payment.
+
+## Safety and glossary
+
+Experimental. Testnet only. Settlement off by default. Verification is not a payment sent. JANA compiles a W4Roman Decree and registers it with JANUS; HERMES (legacy IMPER, `imper-command/`) negotiates HTTP 402 and submits a proposal; JANUS performs Symmetry Verification and returns a typed Receipt. Current registration is unauthenticated and storage is in-memory. See the [root README](../README.md) for release gates A–C. The core target is one controlled traffic-data seller via the existing CLI, then the Telegram interface once proven.
 
 ## Pages
 
 | Path | What it is |
 | --- | --- |
-| `/` | Home: what JanaX402 is, the three tiers, the testnet token, safety, FAQ |
+| `/` | Canonical public home: architecture, single vertical, receipt semantics, safety and release gates |
 | `/markets/` | Live read-only Coinbase candles and Polymarket probabilities |
 | `/streamers/` | OBS overlay builder and a simulated x402 access flow |
 | `/overlay/` | Transparent browser source for OBS |
@@ -18,6 +22,8 @@ The site is plain HTML, CSS, and JavaScript. It has no backend, no accounts, and
 The Telegram bot is [@JANAX402_bot](https://t.me/JANAX402_bot). x402JANA is a testnet ERC-20 on Arbitrum Sepolia (chain 421614) at `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`. Settlement is off by default. This site does not claim that any payment has been sent.
 
 A separate public static Telegram mini app lives at [kyronaextra/jana-app](https://github.com/kyronaextra/jana-app). The GitHub owner named on the site is kyronaextra.
+
+All non-home utility and research pages are legacy/auxiliary, not core product claims; they are not linked from the homepage. Do not advertise them as operational commerce or proof of settlement. Legacy content remains in the publish directory pending archival and route review. The Noir policy simulator is not Rust verifier evidence.
 
 ## Run locally
 
