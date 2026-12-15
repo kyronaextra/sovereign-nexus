@@ -438,6 +438,12 @@ pub async fn verify(decree: Option<&ParsedDecree>, p: &ParsedProposal, cfg: &Jan
 }
 
 impl VerifiedDecree {
+    #[cfg(test)]
+    pub(crate) fn with_test_deadline(mut self, deadline_unix: i64) -> Self {
+        self.deadline_unix = deadline_unix;
+        self
+    }
+
     /// Test-only constructor (crate-internal unit tests of the settler). Not compiled into the
     /// library proper, so outside code still has no way to build a `VerifiedDecree`.
     #[cfg(test)]
@@ -453,7 +459,7 @@ impl VerifiedDecree {
             amount_units,
             part: 1,
             total_parts: 1,
-            deadline_unix: 1_800_000_060,
+            deadline_unix: i64::MAX,
             attestation: OnChainAttestation {
                 source,
                 chain_id: ARBITRUM_SEPOLIA_CHAIN_ID,
