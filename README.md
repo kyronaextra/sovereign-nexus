@@ -1,4 +1,4 @@
-# Sovereign Nexus / JANA X402
+# JANA X402
 
 [Project website](https://janax402.onrender.com/) · [Telegram](https://t.me/JANAX402_bot) · [Mini App](https://github.com/kyronaextra/jana-app)
 
@@ -6,13 +6,18 @@
 
 **An agent can ask to spend. JANUS decides whether the payment clears verification.**
 
-Sovereign Nexus is the payment-engine prototype behind JANAX402: a three-tier system for turning an agent's purchase request into a constrained, independently checked settlement proposal. The target is user-controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
+Sovereign Nexus is the payment engine prototype behind JANAX402: 
 
-This repository contains the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial test harnesses, and the JANAX402 static website.
+a three-tier system for turning an agent's purchase request into a constrained, independently checked settlement proposal. The target is user controlled USDC payments on Arbitrum Sepolia through an x402-style HTTP 402 exchange.
 
-> **Development prototype.** Settlement is disabled by default. The repository documents verification tests and read-only chain checks, but no completed settlement. The signing path exists and has not been exercised in the recorded validation.
+the interface is meant to hide the complicated side of cryptocurrency that makes consumers and payee’s hesitant on transactions. 
 
-## Architecture at a glance
+This repository contains the Python intent layer, Go negotiation service, Rust verifier, shared Protobuf protocol, adversarial test harnesses, and the JANAX402 static website (maybe)
+
+> **development prototype.** Settlement is disabled right now. The repository documents verification tests and read-only chain checks, but no completed settlement. I focused on JANA. bit more instead 
+>  The signing path exists 
+
+## Architecture at a glance with my mermaid flowchart 🧜‍♀️ 
 
 ```mermaid
 flowchart TD
@@ -28,13 +33,16 @@ flowchart TD
     class A,H,V,T gold
 ```
 
-## Why three tiers?
+## Why three tiers? wtf?
 
-The component negotiating a purchase should not also get to decide that its own payment request is valid. Sovereign Nexus separates intent, negotiation, and verification so JANUS can compare a proposal against the original authorization and its own chain reads.
+The component negotiating a purchase should not also get to decide that its own payment request is valid. this separates intent, negotiation, and verification so JANUS can compare a proposal against the original authorization and its own chain reads. and yes, I named each individual process after weird Greek mythology.
 
 | Component | Source | Responsibility |
 | --- | --- | --- |
-| **JANA — The Will** | [jana-brain/](jana-brain/) · Python | Classifies a request, compiles a bounded authorization, and registers it directly with JANUS before contacting HERMES. |
+| **JANA — The Will** | [jana-brain/](jana-brain/) · Python | Classifies a request, compiles a bounded authorization, & registers it directly with JANUS before contacting HERMES. |
+
+JANA sees intent, her brother JANUS executes on the other side.
+
 | **HERMES / IMPER — The Command** | [imper-command/](imper-command/) · Go | Negotiates with configured sellers, handles the simplified HTTP 402 exchange, and submits settlement proposals. |
 | **JANUS — The Law** | [janus-vault/](janus-vault/) · Rust | Strictly parses messages, checks proposals against registered authorizations and policy, reads chain state independently, and gates settlement. |
 
@@ -44,10 +52,12 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 
 1. JANA converts a request such as “buy traffic data under 0.10 USDC” into a **W4Roman Decree**: a binary Protobuf message with a budget, expiry, payer, chain, token, and asset category.
 2. JANA registers the decree directly with JANUS, then passes it to HERMES.
-3. HERMES requests seller terms, negotiates within the budget, and builds a `SettlementProposal`.
+3. HERMES audits & requests seller terms, negotiates within the budget, and builds a `SettlementProposal`.
 4. JANUS runs **Symmetry Verification** against the registered decree, its configuration, and its own chain reader. A missing or failed RPC check rejects the proposal.
-5. A valid proposal reaches the settlement interface. With the default configuration, the result is `not_sent`; no transaction is broadcast.
-6. In the implemented settlement-enabled flow, HERMES requests delivery after confirmation, checks the seller's hash commitment, and applies the **Mush** data filter. This live payment-and-delivery path remains unvalidated.
+
+6. A valid proposal reaches the settlement interface. With the default configuration, the result is `not_sent`; no transaction is broadcast.
+7. In the implemented settlement-enabled flow, HERMES requests delivery after confirmation, checks the seller's hash commitment, and applies the **Mush** data filter. This live payment-and-delivery path remains “unvalidated.”
+   (I really wanted ZP2P)
 
 ## What is implemented
 
@@ -59,13 +69,13 @@ HERMES and IMPER refer to the same service. Its directory and Protobuf service n
 - **Validation tooling:** Python, Go, and Rust tests; malformed-message, lying-gateway, and ghost-balance scenarios; a local mock-chain smoke test.
 - **Static website:** project overview; legacy market, overlay and testnet tracker utilities are outside the core product.
 
-These controls are prototype mechanisms, not a completed security audit. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
+These controls are prototype mechanisms, not a completed security audit for anyone to use. Direct decree registration still needs authenticated service identity: the current local gRPC transport does not establish that only JANA can register an authorization.
 
 ## Current boundaries
 
 | Area | Current state |
 | --- | --- |
-| Settlement | Disabled by default; Alloy signing and transfer code exists, but no successful settlement is documented. |
+| Settlement | Disabled by default; Alloy signing and transfer code exists, but no successful settlement is documented….for everyone |
 | Network | Arbitrum Sepolia, chain `421614`; canonical testnet USDC is pinned in JANUS. |
 | x402 | Simplified exchange and mock seller; compatibility with production x402 implementations has not been established. |
 | Seller discovery | Static configuration; peer-to-peer discovery is not implemented. |
@@ -73,7 +83,7 @@ These controls are prototype mechanisms, not a completed security audit. Direct 
 | Service identity | Local development gRPC without TLS or caller authentication; keep services on a trusted development network. |
 | Persistence | Decrees and ledger state live in memory; restart durability and coordination across instances are unfinished. |
 | ZP2P / zero knowledge | Research direction. No zkVM, zk-STARK, or zkTLS implementation; Venice routing is an unused stub interface. |
-| Deployment | Docker files are provided, but the implementation guide records Docker builds as untested. |
+| Deployment | Docker files are provided, but the implementation guide records Docker builds as “untested”. |
 
 The signer reads a private key from the configured environment variable and requires its address to match the decree's payer. User-controlled deployment and key handling are part of the intended non-custodial model; the address check alone does not establish custody guarantees.
 
