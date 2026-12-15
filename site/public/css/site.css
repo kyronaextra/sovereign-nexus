@@ -511,3 +511,6 @@ code, .mono { font-family: var(--mono); }
     transition: none !important;
   }
 }
+
+/* Responsive external educational media. */
+.lecture-player { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 1px solid var(--line-soft); border-radius: 12px; background: #0c0e12; }
