@@ -30,9 +30,9 @@
   </header>
   <main id="content" class="wrap">
     <header class="page-hero">
-      <p class="eyebrow">HTTP 402 · x402 v2 · exact scheme · Arbitrum Sepolia · chain 421614</p>
+      <p class="eyebrow" id="hero-eyebrow">HTTP 402 · x402 v2 · exact scheme · Arbitrum Sepolia · chain 421614</p>
       <h1>x402 test</h1>
-      <p class="lede">Walk through an HTTP 402 exchange end to end: ask for a protected resource, get the payment requirements, connect a wallet on Arbitrum Sepolia, sign an off-chain authorization for 1 testnet x402JANA, and retry. The page never asks for a private key and never sends a transaction.</p>
+      <p class="lede">Walk through an HTTP 402 exchange end to end: ask for a protected resource, get the payment requirements, connect a wallet, sign an EIP-3009 authorization, and retry. In Test prototype only a signature is made. In Real demo (testnet x402JANA) and Mainnet (real USDC on Arbitrum One) your own wallet also sends the transaction and pays the gas. The page never asks for a private key.</p>
     </header>
 
     <section class="section mode-picker" id="modes" aria-labelledby="modes-title">

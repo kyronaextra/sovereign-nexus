@@ -63,6 +63,7 @@ function applyMode() {
   }
   $("btn-sign").textContent = m.settles ? "Sign, send & retry" : "Sign & retry";
   $("endpoint-url").textContent = endpoint();
+  $("hero-eyebrow").textContent = "HTTP 402 · x402 v2 · exact scheme · " + m.chainName + " · chain " + m.chainId;
   resetFlow();
   if (account) refreshBalances();
 }
