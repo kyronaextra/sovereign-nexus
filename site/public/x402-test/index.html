@@ -14,7 +14,7 @@
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <div class="banner x402-banner" role="note">
-    <p><strong>Testnet test mode: signature not verified, nothing settles, no tokens move.</strong></p>
+    <p id="mode-banner"><strong>Test prototype: testnet signature only. Signature not verified, nothing settles, no tokens move.</strong></p>
   </div>
   <header class="site-header">
     <a class="brand" href="/">
@@ -35,6 +35,21 @@
       <p class="lede">Walk through an HTTP 402 exchange end to end: ask for a protected resource, get the payment requirements, connect a wallet on Arbitrum Sepolia, sign an off-chain authorization for 1 testnet x402JANA, and retry. The page never asks for a private key and never sends a transaction.</p>
     </header>
 
+    <section class="section mode-picker" id="modes" aria-labelledby="modes-title">
+      <p class="eyebrow">Mode</p>
+      <h2 id="modes-title">Choose how to test</h2>
+      <fieldset class="mode-options" id="testmode-fieldset">
+        <legend class="sr-only">Testnet mode</legend>
+        <label class="mode-option"><input type="radio" name="testmode" value="prototype" checked> <span><strong>Test prototype</strong><small>Testnet Arbitrum Sepolia · x402JANA · signature only, nothing is sent</small></span></label>
+        <label class="mode-option"><input type="radio" name="testmode" value="demo"> <span><strong>Real demo</strong><small>Sends a real Arbitrum Sepolia testnet transaction (1 x402JANA from your own wallet)</small></span></label>
+      </fieldset>
+      <div class="mainnet-box">
+        <label class="mode-option mainnet-option"><input type="checkbox" id="mainnet-switch" role="switch"> <span><strong>Mainnet</strong><small>Real USDC on Arbitrum One · $0.01 (10000 atomic) · off by default</small></span></label>
+      </div>
+      <p class="mode-summary mono" id="mode-summary"></p>
+      <p class="notes">Endpoint: <code id="endpoint-url"></code></p>
+    </section>
+
     <section class="section" id="step-1">
       <p class="eyebrow">Step 1</p>
       <h2>Request the resource</h2>
@@ -44,7 +59,7 @@
       <dl class="x402-summary">
         <dt>Status</dt><dd id="req-status-code">—</dd>
         <dt>Amount</dt><dd id="sum-amount">—</dd>
-        <dt>Asset (x402JANA)</dt><dd id="sum-asset" class="mono">—</dd>
+        <dt>Asset</dt><dd id="sum-asset" class="mono">—</dd>
         <dt>Pay to</dt><dd id="sum-payto" class="mono">—</dd>
         <dt>Network</dt><dd id="sum-network" class="mono">—</dd>
         <dt>Scheme</dt><dd id="sum-scheme">—</dd>
@@ -59,21 +74,31 @@
     <section class="section" id="step-2">
       <p class="eyebrow">Step 2</p>
       <h2>Connect a wallet</h2>
-      <p class="measure">Uses your browser wallet (MetaMask, Coinbase Wallet, or another injected wallet). It switches to, or adds, Arbitrum Sepolia. Your x402JANA balance is read from the public RPC.</p>
+      <p class="measure">Uses your browser wallet (MetaMask, Coinbase Wallet, or another injected wallet). It switches to, or adds, the chain for the chosen mode. Your token and ETH balances are read from the public RPC.</p>
       <div class="row-actions"><button type="button" class="button" id="btn-connect">Connect wallet</button></div>
       <p class="x402-status" id="wallet-status" aria-live="polite">Not connected.</p>
       <dl class="x402-summary">
         <dt>Address</dt><dd id="wallet-address" class="mono">—</dd>
         <dt>Chain</dt><dd id="wallet-chain" class="mono">—</dd>
-        <dt>x402JANA balance</dt><dd id="wallet-balance">—</dd>
+        <dt id="bal-label">x402JANA balance</dt><dd id="wallet-balance">—</dd>
+        <dt>ETH for gas</dt><dd id="wallet-eth">—</dd>
       </dl>
+      <p class="notes" id="faucet-note" hidden></p>
     </section>
 
     <section class="section" id="step-3">
       <p class="eyebrow">Step 3</p>
       <h2>Sign &amp; retry</h2>
       <p class="measure">Your wallet signs an EIP-3009 <code>TransferWithAuthorization</code> message (a signature, not a transaction). The page puts it in an x402 v2 payment payload, sends it as the <code>PAYMENT-SIGNATURE</code> header, and shows the test-mode reply.</p>
+      <div class="settle-panel" id="settle-panel" hidden>
+        <p class="pay-line" id="pay-line"></p>
+        <p class="final-notice"><strong>Payments are final — no refunds.</strong> In Real demo and Mainnet your own wallet sends the transaction and pays the gas. The server only reads the chain afterwards.</p>
+        <label class="ack-label"><input type="checkbox" id="ack"> <span id="ack-text"></span></label>
+      </div>
       <div class="row-actions"><button type="button" class="button" id="btn-sign" disabled>Sign &amp; retry</button></div>
+      <dl class="x402-summary" id="tx-row" hidden>
+        <dt>Transaction</dt><dd><span id="tx-hash" class="mono"></span> · <a id="tx-link" href="#" target="_blank" rel="noopener noreferrer"></a></dd>
+      </dl>
       <p class="x402-status" id="sign-status" aria-live="polite">Do steps 1 and 2 first.</p>
       <dl class="x402-summary">
         <dt>Retry status</dt><dd id="retry-status-code">—</dd>
@@ -107,7 +132,7 @@ curl -i -H "PAYMENT-SIGNATURE: $D" https://janax402-telegram.onrender.com/x402-t
       <p class="notes">Telegram users: if you received x402JANA from <a href="https://t.me/JANAX402_bot" rel="noopener noreferrer">@JANAX402_bot</a>, signing only works if the tokens are in a wallet whose key you control. If the bot holds them in a wallet it manages, move them to your own wallet (for example MetaMask on Arbitrum Sepolia) first. Never share your recovery phrase or private key with anyone, including bots.</p>
     </section>
   </main>
-  <footer class="site-footer"><div class="wrap"><p>JANA X402 / x402 test. Arbitrum Sepolia testnet only. Test mode: signature not verified, nothing settles, no tokens move.</p><a href="/">Return to JANA X402</a></div></footer>
+  <footer class="site-footer"><div class="wrap"><p>JANA X402 / x402 test. Test prototype and Real demo use Arbitrum Sepolia testnet. Mainnet uses real USDC on Arbitrum One from your own wallet; payments are final — no refunds.</p><a href="/">Return to JANA X402</a></div></footer>
   <script src="/js/x402-core.js"></script>
   <script type="module" src="/js/x402-test.js"></script>
 </body>
