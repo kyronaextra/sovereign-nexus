@@ -1,0 +1,27 @@
+steane_near_zero (70001, 10007000, 3, 3)
+steane_plus (8, 8, 3, 3)
+steane_minus (-8, 8, 3, 3)
+steane_reciprocal (10007000, 70001, 3, 3)
+x_asymmetric (301, 1030, 1, 3)
+z_asymmetric (1, 1000, 3, 1)
+trivial (0, 1, 1, 1)
+K5 union K8 union K12: equality at pi within K5, not K8 or K12
+CSS n=7 dx=3 dz=3 zero: slope=3.000000, expected=3
+CSS n=7 dx=3 dz=3 infinity: slope=3.000000, expected=3
+CSS n=7 dx=3 dz=3 plus: slope=2.994153, expected=3
+CSS n=7 dx=3 dz=3 minus: slope=3.005879, expected=3
+CSS n=3 dx=1 dz=3 zero: slope=0.999885, expected=1
+CSS n=3 dx=1 dz=3 infinity: slope=0.999885, expected=1
+CSS n=3 dx=1 dz=3 plus: slope=2.994153, expected=3
+CSS n=3 dx=1 dz=3 minus: slope=3.005879, expected=3
+CSS n=3 dx=3 dz=1 zero: slope=3.000000, expected=3
+CSS n=3 dx=3 dz=1 infinity: slope=3.000000, expected=3
+CSS n=3 dx=3 dz=1 plus: slope=1.003901, expected=1
+CSS n=3 dx=3 dz=1 minus: slope=0.996084, expected=1
+design k=  1: product=-0.267949192, Bell= 1.000000000
+design k=  2: product=-0.261387212, Bell= 1.000000000
+design k=  4: product=-0.256583510, Bell= 1.000000000
+design k= 10: product=-0.252907370, Bell= 1.000000000
+design k=100: product=-0.250310174, Bell= 1.000000000
+Hypothetical false accept p=0.01: unanimous=1e-06, majority=0.000298, shared failure=0.001000999
+Python: all checks PASS
