@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="x402 test: try the HTTP 402 payment flow with testnet x402JANA on Arbitrum Sepolia. Test mode only; nothing settles and no tokens move.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; object-src 'none'">
+  <title>x402 test · JANA X402 (Arbitrum Sepolia testnet)</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+  <link rel="stylesheet" href="/css/x402-test.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="banner x402-banner" role="note">
+    <p><strong>Testnet test mode: signature not verified, nothing settles, no tokens move.</strong></p>
+  </div>
+  <header class="site-header">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="">
+      <span class="brand-name">JANA X402</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/">Home</a>
+      <a href="/tracker/">Where's JANA</a>
+      <a href="/x402-test/" aria-current="page">x402 test</a>
+      <a href="https://t.me/JANAX402_bot" rel="noopener noreferrer">Telegram bot</a>
+    </nav>
+  </header>
+  <main id="content" class="wrap">
+    <header class="page-hero">
+      <p class="eyebrow">HTTP 402 · x402 v2 · exact scheme · Arbitrum Sepolia · chain 421614</p>
+      <h1>x402 test</h1>
+      <p class="lede">Walk through an HTTP 402 exchange end to end: ask for a protected resource, get the payment requirements, connect a wallet on Arbitrum Sepolia, sign an off-chain authorization for 1 testnet x402JANA, and retry. The page never asks for a private key and never sends a transaction.</p>
+    </header>
+
+    <section class="section" id="step-1">
+      <p class="eyebrow">Step 1</p>
+      <h2>Request the resource</h2>
+      <p class="measure">Calls <code>GET https://janax402-telegram.onrender.com/x402-test</code> with no payment header. Expect <strong>402 Payment Required</strong>.</p>
+      <div class="row-actions"><button type="button" class="button" id="btn-request">Request resource</button></div>
+      <p class="x402-status" id="req-status" aria-live="polite">Not requested yet.</p>
+      <dl class="x402-summary">
+        <dt>Status</dt><dd id="req-status-code">—</dd>
+        <dt>Amount</dt><dd id="sum-amount">—</dd>
+        <dt>Asset (x402JANA)</dt><dd id="sum-asset" class="mono">—</dd>
+        <dt>Pay to</dt><dd id="sum-payto" class="mono">—</dd>
+        <dt>Network</dt><dd id="sum-network" class="mono">—</dd>
+        <dt>Scheme</dt><dd id="sum-scheme">—</dd>
+      </dl>
+      <details><summary>Raw PAYMENT-REQUIRED header and decoded JSON</summary>
+        <p id="req-source" class="notes"></p>
+        <pre id="req-header-raw" class="x402-pre">—</pre>
+        <pre id="req-decoded" class="x402-pre">—</pre>
+      </details>
+    </section>
+
+    <section class="section" id="step-2">
+      <p class="eyebrow">Step 2</p>
+      <h2>Connect a wallet</h2>
+      <p class="measure">Uses your browser wallet (MetaMask, Coinbase Wallet, or another injected wallet). It switches to, or adds, Arbitrum Sepolia. Your x402JANA balance is read from the public RPC.</p>
+      <div class="row-actions"><button type="button" class="button" id="btn-connect">Connect wallet</button></div>
+      <p class="x402-status" id="wallet-status" aria-live="polite">Not connected.</p>
+      <dl class="x402-summary">
+        <dt>Address</dt><dd id="wallet-address" class="mono">—</dd>
+        <dt>Chain</dt><dd id="wallet-chain" class="mono">—</dd>
+        <dt>x402JANA balance</dt><dd id="wallet-balance">—</dd>
+      </dl>
+    </section>
+
+    <section class="section" id="step-3">
+      <p class="eyebrow">Step 3</p>
+      <h2>Sign &amp; retry</h2>
+      <p class="measure">Your wallet signs an EIP-3009 <code>TransferWithAuthorization</code> message (a signature, not a transaction). The page puts it in an x402 v2 payment payload, sends it as the <code>PAYMENT-SIGNATURE</code> header, and shows the test-mode reply.</p>
+      <div class="row-actions"><button type="button" class="button" id="btn-sign" disabled>Sign &amp; retry</button></div>
+      <p class="x402-status" id="sign-status" aria-live="polite">Do steps 1 and 2 first.</p>
+      <dl class="x402-summary">
+        <dt>Retry status</dt><dd id="retry-status-code">—</dd>
+      </dl>
+      <h3>Response body</h3>
+      <pre id="retry-body" class="x402-pre">—</pre>
+      <h3>Decoded PAYMENT-RESPONSE header</h3>
+      <pre id="retry-response-header" class="x402-pre">—</pre>
+      <details><summary>Typed data signed, payment payload, and PAYMENT-SIGNATURE</summary>
+        <pre id="typed-data" class="x402-pre">—</pre>
+        <pre id="payment-payload" class="x402-pre">—</pre>
+        <pre id="payment-signature" class="x402-pre">—</pre>
+      </details>
+      <h3>Same retry as curl</h3>
+      <pre id="retry-curl" class="x402-pre">—</pre>
+      <button type="button" class="button secondary compact" data-copy-target="retry-curl">Copy curl</button>
+    </section>
+
+    <section class="section" id="curl">
+      <p class="eyebrow">Command line</p>
+      <h2>Try it with curl</h2>
+      <p>See the 402:</p>
+      <pre class="x402-pre">curl -i https://janax402-telegram.onrender.com/x402-test</pre>
+      <p>Decode the payment requirements:</p>
+      <pre class="x402-pre">curl -s -D - -o /dev/null https://janax402-telegram.onrender.com/x402-test | tr -d '\r' | awk -F': ' 'tolower($1)=="payment-required"{print $2}' | base64 -d | jq</pre>
+      <p>Retry with a dummy signature (test mode, 200):</p>
+      <pre class="x402-pre">D=$(printf '%s' '{"x402Version":2,"payload":{"note":"dummy"}}' | base64 -w0)
+curl -i -H "PAYMENT-SIGNATURE: $D" https://janax402-telegram.onrender.com/x402-test</pre>
+      <p>Decode the PAYMENT-RESPONSE header:</p>
+      <pre class="x402-pre">curl -s -D - -o /dev/null -H "PAYMENT-SIGNATURE: $D" https://janax402-telegram.onrender.com/x402-test | tr -d '\r' | awk -F': ' 'tolower($1)=="payment-response"{print $2}' | base64 -d | jq</pre>
+      <p class="notes">Telegram users: if you received x402JANA from <a href="https://t.me/JANAX402_bot" rel="noopener noreferrer">@JANAX402_bot</a>, signing only works if the tokens are in a wallet whose key you control. If the bot holds them in a wallet it manages, move them to your own wallet (for example MetaMask on Arbitrum Sepolia) first. Never share your recovery phrase or private key with anyone, including bots.</p>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="wrap"><p>JANA X402 / x402 test. Arbitrum Sepolia testnet only. Test mode: signature not verified, nothing settles, no tokens move.</p><a href="/">Return to JANA X402</a></div></footer>
+  <script src="/js/x402-core.js"></script>
+  <script type="module" src="/js/x402-test.js"></script>
+</body>
+</html>

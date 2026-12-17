@@ -1,0 +1,12 @@
+.x402-banner { border-bottom: 1px solid var(--brass); }
+.x402-banner strong { color: var(--brass); }
+.x402-status { margin-top: 0.8rem; color: var(--muted); }
+.x402-status.ok { color: var(--mint); }
+.x402-status.bad { color: var(--coral); }
+.x402-summary { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.2rem; margin: 1rem 0; }
+.x402-summary dt { color: var(--soft); }
+.x402-summary dd { margin: 0; overflow-wrap: anywhere; }
+.x402-pre { background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.85rem; }
+details { margin-top: 0.8rem; }
+summary { cursor: pointer; color: var(--brass); }
+@media (max-width: 600px) { .x402-summary { grid-template-columns: 1fr; } }
