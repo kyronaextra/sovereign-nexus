@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { isX402Path, handleX402 } from './x402-test.mjs';
 
 const site = 'https://janax402.onrender.com/';
 const miniApp = 'https://kyronaextra.github.io/jana-app/';
@@ -59,6 +60,7 @@ export function makeServer({secret = process.env.TELEGRAM_WEBHOOK_SECRET ?? ''} 
     }
     if (req.method === 'GET' && (req.url === '/' || req.url === '/healthz'))
       return send(200, {service: 'janax402-telegram', webhook_configured: ready, payments: 'not_connected'});
+    if (isX402Path(req.url)) return handleX402(req, res);
     if (req.url !== '/telegram/webhook' || req.method !== 'POST') return send(404, {ok: false});
     // Verify the shared secret before parsing untrusted update data.
     if (!ready || !matches(secret, req.headers[secretHeader])) return send(403, {ok: false});

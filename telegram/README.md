@@ -33,3 +33,9 @@ unset TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET
 3. Send `/status` to [@JANAX402_bot](https://t.me/JANAX402_bot) in Telegram, then `/app`. The status must say payments are not connected until a verified payment backend is wired.
 
 [Telegram webhook reference](https://core.telegram.org/bots/api#setwebhook) · [Telegram Mini Apps](https://core.telegram.org/bots/webapps)
+
+## /x402-test (HTTP 402 test route, testnet, test mode)
+
+- `GET /x402-test` with no payment header: **402** + `PAYMENT-REQUIRED` header (base64 JSON, x402 v2) offering the exact scheme on Arbitrum Sepolia (`eip155:421614`), asset x402JANA `0x4D9b4ea6B9B2E629617dd3309FA90aaC6368c6Bc`, amount `1000000` (1 token, 6 decimals), payTo `0x725EfEaD9694CD0caD820a8ba9A32567C851242B`.
+- With `PAYMENT-SIGNATURE` (or `X-PAYMENT`): **200** test mode, `verified: false`, `settled: false`, payload echoed, `PAYMENT-RESPONSE` marked test mode. Nothing is verified or settled and no funds move.
+- `OPTIONS /x402-test`: 204 with CORS headers.
