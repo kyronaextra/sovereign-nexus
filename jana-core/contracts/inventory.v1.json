@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "jana-core/inventory/v1",
+  "type": "object",
+  "required": ["contract", "generated_at", "host", "cpu", "memory", "unknown"],
+  "properties": {
+    "contract": { "enum": ["jana-core/inventory/v1"] },
+    "generated_at": { "type": "string" },
+    "service_version": { "type": "string" },
+    "host": {
+      "type": "object",
+      "required": ["hostname", "platform", "arch", "release", "uptime_seconds"],
+      "properties": {
+        "hostname": { "type": "string" },
+        "platform": { "type": "string" },
+        "arch": { "type": "string" },
+        "release": { "type": "string" },
+        "uptime_seconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "required": ["logical_count", "model", "speed_mhz", "times_totals_ms"],
+      "properties": {
+        "logical_count": { "type": ["integer", "null"], "minimum": 1 },
+        "model": { "type": ["string", "null"] },
+        "speed_mhz": { "type": ["integer", "null"], "minimum": 1 },
+        "times_totals_ms": {
+          "type": "object",
+          "required": ["user", "nice", "sys", "idle", "irq"],
+          "properties": {
+            "user": { "type": "integer", "minimum": 0 },
+            "nice": { "type": "integer", "minimum": 0 },
+            "sys": { "type": "integer", "minimum": 0 },
+            "idle": { "type": "integer", "minimum": 0 },
+            "irq": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": ["total_bytes", "available_bytes", "available_semantics"],
+      "properties": {
+        "total_bytes": { "type": "integer", "minimum": 1 },
+        "available_bytes": { "type": "integer", "minimum": 0 },
+        "available_semantics": { "type": "string" }
+      }
+    },
+    "load_average": {
+      "type": "object",
+      "properties": {
+        "value": { "type": ["array", "null"], "items": { "type": "number" } },
+        "measured": { "type": "boolean" },
+        "reason": { "type": "string" }
+      }
+    },
+    "node_runtime": {
+      "type": "object",
+      "properties": {
+        "version": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    },
+    "unknown": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "reason"],
+        "properties": {
+          "path": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

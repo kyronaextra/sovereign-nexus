@@ -1,0 +1,15 @@
+{
+  "name": "jana-core",
+  "version": "0.1.0",
+  "description": "JANA Core — engine shell: read-only host inventory, versioned contracts, hardened local HTTP surface.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/",
+    "smoke": "node scripts/smoke.mjs"
+  }
+}
